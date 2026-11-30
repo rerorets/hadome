@@ -55,7 +55,7 @@ type measured struct {
 	took   time.Duration
 }
 
-// measure runs a command with nothing broken, with a comment added to every file that holds a
+// measure runs a command with nothing broken, with a mark added to every file that holds a
 // mutant, and tells how long it took.
 func (r *Runner) measure(cmd []string) (measured, error) {
 	restore, err := r.addMarks()

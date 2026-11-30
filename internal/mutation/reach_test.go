@@ -86,29 +86,52 @@ func TestTheTestsThatReachAFunctionFollowImportsBackwards(t *testing.T) {
 	}
 }
 
+// viewpoint: behaviour
+// target: mutation.reach
+// The reaching tests a function's own unit holds are those of its reaching tests whose file is in
+// that unit: not the tests of the units that import it, nor a skipped one.
+func TestTheOwnReachingTestsAreThoseInTheFunctionsUnit(t *testing.T) {
+	r := reaching(reachFacts())
+	for _, tc := range []struct {
+		fn   string
+		want []string
+	}{
+		{"store.Append", []string{"TestInside"}},
+		{"api.Handle", []string{"TestHandle"}},
+		{"worker/queue.Run", []string{"TestRun"}},
+		{"fmt.Println", nil},
+	} {
+		if got := testNames(r.own(tc.fn)); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: want %v, got %v", tc.fn, tc.want, got)
+		}
+	}
+}
+
 // viewpoint: invariant
 // target: mutation.stages
-// Stage 2 is one command per unit: every function of a unit gets the same one, whatever tests call
-// each function directly.
-func TestStageTwoIsOnePerUnit(t *testing.T) {
+// Invariant 9: stage 2 is at most two commands per unit, the unit's own package first: every
+// function of a unit gets the same ones, whatever tests call each function directly.
+func TestStageTwoIsAtMostTwoPerUnit(t *testing.T) {
 	a := reachFacts()
 	a.Tests = append(a.Tests, facts.Test{Name: "TestDrop", Path: "api/drop_test.go", Calls: []facts.Call{{Target: "store.Drop"}}})
 	a.Files = append(a.Files, facts.File{Path: "api/drop_test.go", Unit: "api"})
 	pick := picker(a)
 	test := []string{"go", "test", "{packages}", "-run", "^({tests})$"}
 	append1, drop := stages(test, "|", pick("store.Append")), stages(test, "|", pick("store.Drop"))
-	stage2 := func(cmds [][]string) []string {
+	stage2 := func(cmds [][]string) [][]string {
+		var out [][]string
 		for _, c := range cmds {
 			if !slices.Contains(c, "-run") && !slices.Contains(c, "./...") {
-				return c
+				out = append(out, c)
 			}
 		}
-		return nil
+		return out
 	}
-	if got, want := stage2(append1), []string{"go", "test", "./api", "./store", "./worker/queue"}; !slices.Equal(got, want) {
+	want := [][]string{{"go", "test", "./store"}, {"go", "test", "./api", "./store", "./worker/queue"}}
+	if got := stage2(append1); !slices.EqualFunc(got, want, slices.Equal[[]string]) {
 		t.Errorf("store.Append's stage 2 %q, want %q", got, want)
 	}
-	if !slices.Equal(stage2(append1), stage2(drop)) {
+	if !slices.EqualFunc(stage2(append1), stage2(drop), slices.Equal[[]string]) {
 		t.Errorf("two functions of store got stage 2 %q and %q", stage2(append1), stage2(drop))
 	}
 }

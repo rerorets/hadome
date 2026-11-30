@@ -129,9 +129,7 @@ func TestTotal(t *testing.T) {
 // needGo stops a case that runs go test where go is missing, instead of letting it pass.
 func needGo(t *testing.T) {
 	t.Helper()
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Fatal("this case runs go test, and go is not on PATH")
-	}
+	mutation.NeedGo(t)
 }
 
 // narrowedRun is one hadome mutate over a module where two changes are guarded: calc.Above, which

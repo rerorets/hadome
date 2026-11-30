@@ -51,11 +51,11 @@ type Runner struct {
 	// that command's run before anything is broken.
 	Timeout time.Duration
 	dir     string
-	// marked are the files holding mutants, with the line comment of their language. Each run before
-	// breaking adds a comment to them, so that caches keyed by contents miss there as they do for a
-	// mutant, and the run is not measured shorter than a mutant's.
-	marked map[string]string
-	mark   string // unique to this runner, so that no two runs before breaking add the same comment
+	// marked are the files holding mutants, with how their language marks them. Each run before
+	// breaking adds a mark to them, so that caches miss there as they do for a mutant, and the run is
+	// not measured shorter than a mutant's.
+	marked map[string]marker
+	mark   string // unique to this runner, so that no two runs before breaking add the same mark
 	runs   int
 	before map[string]baseline // by command
 	// skipped is told once of each narrowed command that fails with nothing broken.
@@ -79,7 +79,7 @@ type baseline struct {
 	out    string
 }
 
-func newRunner(dir string, c config.Mutation, marked map[string]string, skipped func([]string)) (*Runner, error) {
+func newRunner(dir string, c config.Mutation, marked map[string]marker, skipped func([]string)) (*Runner, error) {
 	var timeout time.Duration
 	if c.Timeout != "" {
 		var err error
@@ -154,7 +154,7 @@ func (r *Runner) try(m facts.Mutant, sel picked) (Outcome, error) {
 	return Survived, nil
 }
 
-// baseline runs a command once with nothing broken, the first time it is asked for, with a comment
+// baseline runs a command once with nothing broken, the first time it is asked for, with a mark
 // added to every file that holds a mutant.
 func (r *Runner) baseline(cmd []string) (baseline, error) {
 	key := strings.Join(cmd, "\x00")
@@ -176,8 +176,8 @@ func (r *Runner) baseline(cmd []string) (baseline, error) {
 	return b, nil
 }
 
-// addMarks appends a comment unique to this run to every file holding a mutant, and returns what
-// takes them out again.
+// addMarks appends a mark unique to this run to every file holding a mutant, and returns what takes
+// them out again.
 func (r *Runner) addMarks() (func() error, error) {
 	r.runs++
 	origs := map[string][]byte{}
@@ -195,7 +195,8 @@ func (r *Runner) addMarks() (func() error, error) {
 		files = append(files, f)
 	}
 	slices.Sort(files)
-	for _, f := range files {
+	id := fmt.Sprintf("%s-%d", r.mark, r.runs)
+	for i, f := range files {
 		p := filepath.Join(r.dir, filepath.FromSlash(f))
 		data, err := os.ReadFile(p)
 		if err != nil {
@@ -207,7 +208,7 @@ func (r *Runner) addMarks() (func() error, error) {
 		if len(marked) > 0 && marked[len(marked)-1] != '\n' {
 			marked = append(marked, '\n')
 		}
-		marked = fmt.Appendf(marked, "%s hadome mutate baseline %s-%d\n", r.marked[f], r.mark, r.runs)
+		marked = append(marked, r.marked[f](id, i+1)...)
 		if err := os.WriteFile(p, marked, 0o644); err != nil {
 			restore()
 			return nil, err
@@ -216,12 +217,37 @@ func (r *Runner) addMarks() (func() error, error) {
 	return restore, nil
 }
 
-// lineComment is how a line comment starts in a language that has mutants.
-func lineComment(language string) string {
-	if language == "python" {
-		return "#"
+// marker writes the lines a run before breaking appends to a file: id is unique to the run, and n
+// is the file's number among the files that run marks.
+type marker func(id string, n int) string
+
+// markers are how a language that has mutants marks a file; a language not in it takes a // comment.
+var markers = map[string]marker{"go": goMark, "python": commentMark("#")}
+
+// markerOf is how a file of the language is marked.
+func markerOf(language string) marker {
+	if m, ok := markers[language]; ok {
+		return m
 	}
-	return "//"
+	return commentMark("//")
+}
+
+// commentMark marks a file with a line comment that starts with prefix.
+func commentMark(prefix string) marker {
+	return func(id string, _ int) string { return prefix + " hadome mutate baseline " + id + "\n" }
+}
+
+// goMark marks a Go file with a package variable that an init function sets. A comment would not
+// do: go test keys its cached results by the built test binary, and a comment is gone once
+// compiled, as an unused declaration is once linked. The tests of the packages that depend on the
+// marked one would then stay cached in the run before breaking but not with a mutant, making the
+// limit too short, so that timeouts wrongly catch mutants. An assignment in init stays in every
+// binary that links the package, and changes nothing it does. The variable's name holds n, so that
+// two marked files of one package do not declare the same name; id is hex and digits, so the name
+// is an identifier once its dash is an underscore.
+func goMark(id string, n int) string {
+	name := fmt.Sprintf("hadomeMutateBaseline_%s_%d", strings.ReplaceAll(id, "-", "_"), n)
+	return fmt.Sprintf("var %s string\n\nfunc init() { %s = %q }\n", name, name, id)
 }
 
 // run starts a command in the copy and reports whether it passed, and whether it went past limit.
