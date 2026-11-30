@@ -87,7 +87,7 @@ TestSliced calls=[example.com/app/store.Store.Add×1] unresolved=0`)
 // target: golang.Adapter.Analyze
 // Design "How each language is read": a package-level variable whose initial value refers to
 // itself does not compile, through parentheses, a pointer, an address, a channel, an index, a
-// slice or a literal holding it, or of another variable that refers back to it. Reading its type
+// slice, a field of it or a literal holding it, or of another variable that refers back to it. Reading its type
 // stops: a method called on it is a call hadome cannot identify, and a table built from it holds
 // no function.
 func TestGoSelfReferringVariablesStopBeingRead(t *testing.T) {
@@ -114,6 +114,8 @@ var index = index[0]
 
 var slice = slice[1:]
 
+var field = field.next
+
 var pair, other = other, pair
 
 var fns = []func(){fns}
@@ -132,6 +134,8 @@ func TestIndex(t *testing.T) { index.Add("x") }
 
 func TestSlice(t *testing.T) { slice.Add("x") }
 
+func TestField(t *testing.T) { field.Add("x") }
+
 func TestPair(t *testing.T) { pair.Add("x") }
 
 func TestRows(t *testing.T) {
@@ -147,6 +151,7 @@ func TestProduct(t *testing.T) { store.Loop.Add("x") }
 	})
 	expect(t, got, `TestAddr calls=[] unresolved=1
 TestCells calls=[] unresolved=1
+TestField calls=[] unresolved=1
 TestIndex calls=[] unresolved=1
 TestPair calls=[] unresolved=1
 TestParen calls=[] unresolved=1

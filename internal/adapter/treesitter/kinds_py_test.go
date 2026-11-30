@@ -91,14 +91,16 @@ def load():
 // viewpoint: behaviour
 // target: the Python reader
 // A local without an annotation is what its value makes it: arithmetic on outside values, a literal,
-// a member of an outside module and a built-in function's result are outside; arithmetic on values
-// of unknown kind is unknown, as a class may define the operator; a copy by list() keeps its
-// argument's elements; and unpacking gives each name an element, or the rest for a starred name.
+// a member of an outside module, a built-in function's result and the result of a function imported
+// from outside the repository are outside; arithmetic on values of unknown kind is unknown, as a
+// class may define the operator; a copy by list() keeps its argument's elements; and unpacking
+// gives each name an element, or the rest for a starred name.
 func TestPythonValuesDecideWhatALocalIs(t *testing.T) {
 	got := kinds(t, "python",
 		"app/__init__.py", "",
 		"app/store.py", "class Store:\n    def add(self, n):\n        return n\n",
 		"tests/test_values.py", `import os
+from os.path import join
 from app.store import Store
 
 def load():
@@ -124,6 +126,10 @@ def test_builtin():
     n = len([1])
     n.bit_length()
 
+def test_imported():
+    p = join("a", "b")
+    p.upper()
+
 def test_copied():
     stores: list[Store] = load()
     for s in list(stores):
@@ -143,7 +149,8 @@ def test_starred():
 	expectEach(t, got, map[string]string{
 		"test_sum": "calls=[] unresolved=0", "test_added": "calls=[] unresolved=1",
 		"test_literal": "calls=[] unresolved=0", "test_member": "calls=[] unresolved=0",
-		"test_builtin": "calls=[] unresolved=0", "test_copied": "calls=[app/store.Store.add] unresolved=0",
+		"test_builtin": "calls=[] unresolved=0", "test_imported": "calls=[] unresolved=0",
+		"test_copied":   "calls=[app/store.Store.add] unresolved=0",
 		"test_unpacked": "calls=[app/store.Store.add] unresolved=0",
 		"test_starred":  "calls=[app/store.Store.add] unresolved=0",
 	})
