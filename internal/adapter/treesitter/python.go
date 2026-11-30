@@ -34,6 +34,15 @@ type python struct {
 	// modules are the other files read for the classes a test class extends, by path.
 	modules map[string]*pyFile
 	kinds   *pyKinds // what the names of the modules stand for
+	// playwright is true when the repository uses Playwright: a file that lists the project's
+	// dependencies names it, or a Python file imports it.
+	playwright bool
+	// configDirs are the directories that hold a project's or pytest's configuration, where a test
+	// may run a script from.
+	configDirs map[string]bool
+	// fileCalls are the functions of the repository the top-level code of each file of the code
+	// calls (facts.File.Calls), by path.
+	fileCalls map[string][]string
 }
 
 var pythonGrammar = sitter.NewLanguage(py.Language())
@@ -76,30 +85,27 @@ func (r *python) index(v engine.Version, files []*file) {
 	r.exists, r.dirs, r.scopes = map[string]bool{}, map[string]bool{}, map[string]int{}
 	r.files, r.supports, r.modules = map[string]*file{}, map[string]*pyFile{}, map[string]*pyFile{}
 	r.kinds = newPyKinds(r)
-	roots := map[string]bool{"": true, "src/": true}
-	seen := map[string]bool{}
+	r.configDirs, r.fileCalls, r.playwright = map[string]bool{}, map[string][]string{}, false
+	r.roots = []string{"", "src/"}
+	r.readProject(v.FS, ".")
 	for _, f := range files {
 		r.exists[f.path] = true
 		r.files[f.path] = f
 		for d := path.Dir(f.path); d != "." && !r.dirs[d]; d = path.Dir(d) {
 			r.dirs[d] = true
-		}
-		for d := path.Dir(f.path); d != "." && !seen[d]; d = path.Dir(d) {
-			seen[d] = true
 			for _, name := range pyProjectFiles {
 				if st, err := fs.Stat(v.FS, path.Join(d, name)); err == nil && !st.IsDir() {
-					roots[d+"/"], roots[d+"/src/"] = true, true
+					r.roots = append(r.roots, d+"/", d+"/src/")
 				}
 			}
+			r.readProject(v.FS, d)
 		}
 		f.support = supportFile(f, pySupportFile)
 		f.test = pyTestFile.MatchString(f.path) || f.support || f.testGlob
+		r.playwright = r.playwright || pyImportsPlaywright.Match(f.src)
 		f.unit, f.unitPath = path.Dir(f.path), path.Dir(f.path)
 	}
-	r.roots = nil
-	for root := range roots {
-		r.roots = append(r.roots, root)
-	}
+	// A directory holding several project files lists its roots twice, which resolves the same.
 	sort.Strings(r.roots)
 }
 

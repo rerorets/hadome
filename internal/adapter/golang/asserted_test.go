@@ -79,3 +79,35 @@ func Asked(err error, v any, c Closer, h Holder) {
 		}
 	}
 }
+
+// viewpoint: behaviour
+// target: golang.Adapter.Analyze
+// A call after a method called on a value asked for is not taken as asked for: a function called
+// next in the same body is among Calls but not among Asserted.
+func TestGoCallsAfterAnAskedValueAreNotAsserted(t *testing.T) {
+	a := analyzeTree(t, fstest.MapFS{
+		"go.mod": {Data: []byte("module example.com/app\n")},
+		"app/app.go": {Data: []byte(`package app
+
+type Namer interface{ Name() string }
+
+func Other() {}
+
+func Asked(v any) {
+	v.(Namer).Name()
+	Other()
+}
+`)},
+	})
+	i := slices.IndexFunc(a.Symbols, func(s facts.Symbol) bool { return s.ID == "example.com/app/app.Asked" })
+	if i < 0 {
+		t.Fatal("no symbol Asked")
+	}
+	s := a.Symbols[i]
+	if want := []string{"example.com/app/app.Namer.Name"}; !slices.Equal(s.Asserted, want) {
+		t.Errorf("Asked: Asserted = %v, want %v (Calls %v)", s.Asserted, want, s.Calls)
+	}
+	if !slices.Contains(s.Calls, "example.com/app/app.Other") {
+		t.Errorf("Asked: Calls = %v, want it to hold example.com/app/app.Other", s.Calls)
+	}
+}

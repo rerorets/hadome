@@ -43,6 +43,12 @@ func (k *kotlin) testFile(f *file, t *tables) *jvmFile {
 	}
 	jf.bindClasses(func(v func(string, bool, *node)) { ktImports(f, v) })
 	jf.bindTopHelpers()
+	for _, n := range named(f.root) {
+		if n.Kind() == "property_declaration" { // private val fns = listOf(Box::append, Box::remove)
+			jf.ktNoteValueField(n)
+			jf.noteAlias(ktPropertyInit(f, n))
+		}
+	}
 	return jf
 }
 
@@ -121,6 +127,7 @@ func (jf *jvmFile) ktTest(name string, m, classSkip *node, scope jvmScope) facts
 		t.skip(annotationReason(jf.f, skip), skip)
 	}
 	w := jf.startTest(t, scope, func(w *jvmWalk, n *node) { w.walk(n, ktLoops, w.ktVisit) })
+	w.sources(m, ktAnnotations(jf.f, m), testParams(jf.f, m), func(body *node) { w.walk(body, ktLoops, w.ktVisit) })
 	w.walk(ktBody(m), ktLoops, w.ktVisit)
 	return t.done()
 }
@@ -130,6 +137,10 @@ func (w *jvmWalk) ktVisit(n *node, kind string) bool {
 		w.ktLoop(n, p.NamedChild(1)) // the walk takes each of a loop's children on its own, the variables first
 	}
 	switch kind {
+	case "lambda_literal":
+		if w.ktScopeLambda(n) {
+			return false
+		}
 	case "property_declaration":
 		w.ktProperty(n)
 	case "call_expression":
@@ -147,13 +158,19 @@ func (w *jvmWalk) ktVisit(n *node, kind string) bool {
 	case "string_literal":
 		w.ktTemplateReads(n)
 	case "identifier":
-		if _, ok := w.jf.names[w.jf.f.text(n)]; ok {
-			w.t.readName(n, ktUses)
-		} else if w.readsValueField(n) || w.ktReadsProperty(n) {
-			w.t.test.Reads++
-		}
+		w.ktIdentifier(n)
 	}
 	return true
+}
+
+// ktIdentifier reads a name the test uses: a name of the product, or a field or property whose
+// value uses the product.
+func (w *jvmWalk) ktIdentifier(n *node) {
+	if _, ok := w.jf.names[w.jf.f.text(n)]; ok {
+		w.t.readName(n, ktUses)
+	} else if w.readsValueField(n) || w.ktReadsProperty(n) {
+		w.t.test.Reads++
+	}
 }
 
 // ktTemplateReads counts the product values and value fields a string substitutes by name
@@ -357,41 +374,4 @@ func copyMap(m map[string]string) map[string]string {
 		out[k] = v
 	}
 	return out
-}
-
-// ktArgumentValue is the expression of a value_argument: its last named child, since a named
-// argument (expected = 1) starts with the name. Nil when it holds none.
-func ktArgumentValue(a *node) *node {
-	if a.NamedChildCount() == 0 {
-		return nil
-	}
-	return a.NamedChild(a.NamedChildCount() - 1)
-}
-
-// ktNoteValueField records a property of a test class whose initializer names something of the
-// product: its expression after the declaration (val query = QUERY.trim()). It returns the
-// property's name, and whether it is such a field.
-func (jf *jvmFile) ktNoteValueField(n *node) (string, bool) {
-	name, uses := "", false // what comes before the name (modifiers) is not the initializer
-	for _, c := range named(n) {
-		switch {
-		case c.Kind() == "variable_declaration":
-			name = jf.f.text(c.NamedChild(0))
-		case name != "" && !strings.Contains(c.Kind(), "comment"):
-			uses = jf.noteValueField(name, c) || uses
-			walk(c, func(x *node) bool {
-				if x.Kind() != "string_literal" {
-					return true
-				}
-				for _, used := range ktTemplateNames(jf.f, x) {
-					if jf.names[used] != "" {
-						jf.markValueField(name)
-						uses = true
-					}
-				}
-				return true
-			})
-		}
-	}
-	return name, uses
 }

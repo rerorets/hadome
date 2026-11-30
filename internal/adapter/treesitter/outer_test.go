@@ -57,6 +57,35 @@ setup typed calls=[src.Other src.Store src.Store.add] unresolved=0`)
 
 // viewpoint: behaviour
 // target: the TypeScript reader
+// A describe block written inside a function sets up its variables for its tests whether the
+// function is declared with function or held by a const.
+func TestDescribeBlocksInsideFunctionsSetUpTheirVariables(t *testing.T) {
+	expect(t, testReach(t, "typescript",
+		"src/store.ts", "export class Store {}\nexport function make(): Store { return new Store() }\nexport function check(s: Store): boolean { return true }\n",
+		"src/store.test.ts", `import { make, check } from './store'
+
+function declared() {
+  describe('declared', () => {
+    const s = make()
+    it('uses', () => { expect(check(s)).toBe(true) })
+  })
+}
+
+const arrow = () => {
+  describe('arrow', () => {
+    const s = make()
+    it('uses', () => { expect(check(s)).toBe(true) })
+  })
+}
+
+declared()
+arrow()
+`), `arrow uses calls=[src.check×1 src.make×1] unresolved=0 reads=0 drives=false
+declared uses calls=[src.check×1 src.make×1] unresolved=0 reads=0 drives=false`)
+}
+
+// viewpoint: behaviour
+// target: the TypeScript reader
 // Helpers are followed each time they are called, so a helper called twice counts its calls twice,
 // and helpers that call each other are followed once per chain, not forever. A function expression
 // an object holds is a helper too, and an annotation alone types an outer variable.
@@ -299,4 +328,56 @@ describe('wired', () => {
 })
 `),
 		`wired uses both calls=[src.register×1 src.stamp×1] reads=0 asserts=2 hazards=[]`)
+}
+
+// viewpoint: behaviour
+// target: the TypeScript reader
+// A hook of a describe block sets up a variable for the tests of that block only: a test of the
+// file outside the block that uses the same variable does not run it, and a test inside the block
+// runs it once.
+func TestAHookSetsUpItsVariableOnlyForItsBlock(t *testing.T) {
+	expect(t, tsTestFacts(t,
+		"src/store.ts", "export function createStore() { return { items: [] as number[] } }\nexport function emptyStore() { return { items: [] as number[] } }\n",
+		"src/store.test.ts", `import { describe, it, beforeEach, expect } from 'vitest'
+import { createStore, emptyStore } from './store'
+
+let store = emptyStore()
+
+describe('filled', () => {
+  beforeEach(() => { store = createStore() })
+  it('inside', () => { expect(store.items).toEqual([]) })
+})
+
+it('outside', () => { expect(store.items).toEqual([]) })
+`),
+		`filled inside calls=[src.createStore×1 src.emptyStore×1] reads=0 asserts=1 hazards=[]
+outside calls=[src.emptyStore×1] reads=0 asserts=1 hazards=[]`)
+}
+
+// viewpoint: behaviour
+// target: the TypeScript reader
+// A hook that a helper of the file registers sets up the variables it assigns for the tests that
+// run it, but not what it assigns inside a function it passes on: that function runs only when
+// something calls it, not before the test.
+func TestAHookDoesNotSetUpWhatAFunctionItPassesAssigns(t *testing.T) {
+	expect(t, tsTestFacts(t,
+		"src/store.ts", "export function createStore() { return { items: [] as number[] } }\nexport function emptyStore() { return { items: [] as number[] } }\nexport function onReset(f: () => void) {}\n",
+		"src/store.test.ts", `import { describe, it, beforeEach, expect } from 'vitest'
+import { createStore, emptyStore, onReset } from './store'
+
+let store = emptyStore()
+
+function useStore() {
+  beforeEach(() => {
+    store = emptyStore()
+    onReset(() => { store = createStore() })
+  })
+}
+
+describe('reset', () => {
+  useStore()
+  it('uses', () => { expect(store.items).toEqual([]) })
+})
+`),
+		`reset uses calls=[src.emptyStore×2] reads=0 asserts=1 hazards=[]`)
 }

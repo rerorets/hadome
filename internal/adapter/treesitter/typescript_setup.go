@@ -12,13 +12,17 @@ import (
 // What a TypeScript test file sets up outside its tests: helpers, modules loaded with import(),
 // variables of describe blocks, and HTTP test clients.
 
+// tsLoaders load a module named by a string: import() and require(), and vi.importActual() and
+// jest.requireActual(), which load the real module where a test mocks it.
+var tsLoaders = set("import", "require", "vi.importActual", "jest.requireActual")
+
 // dynamicImport returns the file a call loads when it is import() or require() of a file of the
-// repository, named by a string.
+// repository, named by a string, or the real module of a mocked one.
 func (tf *tsFile) dynamicImport(call *node) string {
 	if call == nil || call.Kind() != "call_expression" {
 		return ""
 	}
-	if fn := tf.f.field(call, "function"); fn != "import" && fn != "require" {
+	if fn := tf.f.field(call, "function"); !tsLoaders[fn] {
 		return ""
 	}
 	args := arguments(call.ChildByFieldName("arguments"))
@@ -184,6 +188,9 @@ func (w *tsWalk) bindLoaded(n *node) {
 // parentheses and type assertions: (await import('./mail')) as Mail.
 func (tf *tsFile) loadedUnit(v *node) string {
 	v = tsUnwrap(v)
+	if unit := tf.misreadLoad(v); unit != "" {
+		return unit
+	}
 	unit := tf.dynamicImport(v)
 	if unit == "" && v != nil && v.Kind() == "call_expression" {
 		if h, ok := tf.helper(tf.f.field(v, "function"), v); ok {
@@ -204,12 +211,19 @@ func (tf *tsFile) loaderFn(value *node) string {
 }
 
 // bindLoad records what pattern takes from value when value loads a module of the repository:
-// the module object, or the names an object pattern takes from it. It reports whether it did.
-func (tf *tsFile) bindLoad(pattern, value *node, modules, loaded map[string]string) bool {
+// the module object, or the names an object pattern takes from it.
+func (tf *tsFile) bindLoad(pattern, value *node, modules, loaded map[string]string) {
 	f := tf.f
+	if v := tsUnwrap(value); v != nil && v.Kind() == "member_expression" && pattern != nil && pattern.Kind() == "identifier" {
+		// (await import('./agg')).default names a function of the module
+		if unit := tf.loadedUnit(v.ChildByFieldName("object")); unit != "" {
+			loaded[f.text(pattern)] = tf.r.target(unit, f.field(v, "property"))
+			return
+		}
+	}
 	unit := tf.loadedUnit(value)
 	if unit == "" || pattern == nil {
-		return false
+		return
 	}
 	switch pattern.Kind() {
 	case "identifier":
@@ -228,7 +242,32 @@ func (tf *tsFile) bindLoad(pattern, value *node, modules, loaded map[string]stri
 			}
 		}
 	}
-	return true
+}
+
+// misreadLoad returns the file loaded by await vi.importActual<T>('./m'), which the grammar reads as
+// comparisons, (await vi.importActual) < T > ('./m'), or "".
+func (tf *tsFile) misreadLoad(v *node) string {
+	f := tf.f
+	if v == nil || v.Kind() != "binary_expression" || f.field(v, "operator") != ">" {
+		return ""
+	}
+	left, spec := v.ChildByFieldName("left"), v.ChildByFieldName("right")
+	if left == nil || left.Kind() != "binary_expression" || f.field(left, "operator") != "<" || spec == nil ||
+		spec.Kind() != "parenthesized_expression" || spec.NamedChildCount() != 1 || spec.NamedChild(0).Kind() != "string" {
+		return ""
+	}
+	if !tf.awaitsLoader(left.ChildByFieldName("left")) {
+		return ""
+	}
+	if p, kind := tf.r.project.resolve(f.path, unquote(f.text(spec.NamedChild(0)))); kind == tsFound {
+		return p
+	}
+	return ""
+}
+
+// awaitsLoader reports whether an expression awaits a loader: await vi.importActual.
+func (tf *tsFile) awaitsLoader(n *node) bool {
+	return n != nil && n.Kind() == "await_expression" && n.NamedChildCount() == 1 && tsLoaders[tf.f.text(n.NamedChild(0))]
 }
 
 // tsUnwrap is the expression under await, parentheses, and type and non-null assertions.
@@ -242,78 +281,6 @@ func tsUnwrap(v *node) *node {
 		}
 	}
 	return v
-}
-
-// bindDriver records the names an import of an HTTP test client binds: import request from
-// 'supertest', or import * as request from 'supertest'.
-func (tf *tsFile) bindDriver(n *node) {
-	if tf.drivers == nil {
-		tf.drivers = map[string]bool{}
-	}
-	walk(n, func(x *node) bool {
-		switch x.Kind() {
-		case "import_clause":
-			if first := x.NamedChild(0); first != nil && first.Kind() == "identifier" {
-				tf.drivers[tf.f.text(first)] = true
-			}
-		case "namespace_import":
-			for _, id := range named(x) {
-				tf.drivers[tf.f.text(id)] = true
-			}
-		}
-		return true
-	})
-}
-
-// tsPlaywright is the package of Playwright's test runner, and tsBrowserFixtures the fixtures it
-// hands a test that drive the application from outside: a browser page, a browser context, and an
-// HTTP client for the application's API.
-const tsPlaywright = "@playwright/test"
-
-var tsBrowserFixtures = set("page", "context", "request")
-
-// playwright reports whether an import of spec takes Playwright's test runner: the package itself,
-// or a test support file that imports it, such as fixtures.ts holding base.extend(...). The support
-// file's own imports are read, not followed further.
-func (tf *tsFile) playwright(spec string) bool {
-	if spec == tsPlaywright {
-		return true
-	}
-	p, kind := tf.r.project.resolve(tf.f.path, spec)
-	if kind == tsExternal {
-		return false
-	}
-	sf := tf.r.files[p]
-	if sf == nil || !sf.support {
-		return false
-	}
-	for _, top := range named(sf.root) {
-		if top.Kind() == "import_statement" && unquote(sf.field(top, "source")) == tsPlaywright {
-			return true
-		}
-	}
-	return false
-}
-
-// receivesBrowser reports whether a test function takes one of Playwright's fixtures that drive
-// the application from outside: async ({ page }) => ….
-func (tf *tsFile) receivesBrowser(fn *node) bool {
-	params := named(tsParams(fn))
-	if !tf.browser || len(params) == 0 {
-		return false
-	}
-	found := false
-	walk(params[0], func(x *node) bool {
-		switch x.Kind() {
-		case "shorthand_property_identifier_pattern":
-			found = found || tsBrowserFixtures[tf.f.text(x)]
-		case "pair_pattern":
-			found = found || tsBrowserFixtures[tf.f.field(x, "key")]
-			return false
-		}
-		return true
-	})
-	return found
 }
 
 // objectHelpers records the functions an object of the file holds, as helpers named obj.key:

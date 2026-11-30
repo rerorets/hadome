@@ -5,6 +5,8 @@
 
 package treesitter
 
+import "strings"
+
 // What a Kotlin test class inherits, and the shapes of Kotlin code that build or call product
 // objects in ways the plain reading of a call misses.
 
@@ -33,6 +35,7 @@ func (jf *jvmFile) ktCollect(n *node, scope *jvmScope) (tests, mocks []*node) {
 				if name, uses := jf.ktNoteValueField(m); name != "" {
 					scope.values[name] = uses
 				}
+				jf.noteAlias(ktPropertyInit(f, m))
 			}
 		case "function_declaration":
 			anns := ktAnnotations(f, m)
@@ -221,4 +224,41 @@ func ktClassMembers(n *node) []*node {
 		out = append(out, m)
 	}
 	return out
+}
+
+// ktArgumentValue is the expression of a value_argument: its last named child, since a named
+// argument (expected = 1) starts with the name. Nil when it holds none.
+func ktArgumentValue(a *node) *node {
+	if a.NamedChildCount() == 0 {
+		return nil
+	}
+	return a.NamedChild(a.NamedChildCount() - 1)
+}
+
+// ktNoteValueField records a property of a test class whose initializer names something of the
+// product: its expression after the declaration (val query = QUERY.trim()). It returns the
+// property's name, and whether it is such a field.
+func (jf *jvmFile) ktNoteValueField(n *node) (string, bool) {
+	name, uses := "", false // what comes before the name (modifiers) is not the initializer
+	for _, c := range named(n) {
+		switch {
+		case c.Kind() == "variable_declaration":
+			name = jf.f.text(c.NamedChild(0))
+		case name != "" && !strings.Contains(c.Kind(), "comment"):
+			uses = jf.noteValueField(name, c) || uses
+			walk(c, func(x *node) bool {
+				if x.Kind() != "string_literal" {
+					return true
+				}
+				for _, used := range ktTemplateNames(jf.f, x) {
+					if jf.names[used] != "" {
+						jf.markValueField(name)
+						uses = true
+					}
+				}
+				return true
+			})
+		}
+	}
+	return name, uses
 }

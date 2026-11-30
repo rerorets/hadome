@@ -24,6 +24,7 @@ func (jf *jvmFile) javaField(m *node, fields map[string]string) {
 	for _, d := range named(m) {
 		if d.Kind() == "variable_declarator" {
 			jf.noteValueField(jf.f.field(d, "name"), d.ChildByFieldName("value"))
+			jf.noteAlias(jf.f.field(d, "name"), d.ChildByFieldName("value"))
 		}
 	}
 }

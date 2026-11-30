@@ -315,6 +315,7 @@ Python test classes are recognised as follows.
 - In Kotlin, a product value put into a string template (`"IN ($COUNTED)"`, `"${Kind.ORDERS.table}"`) counts as read too. One that starts with `\$` is not put in. A field whose initializer is such a string counts like the fields above
 - In TypeScript, the names a test takes from a module it loads with `import('./x')`, named by a string, are read too. When a function of the file loads one module only and returns it (a helper that reloads the module), the names taken from its result are read as well
   - When that function returns one function of the module it loads (`return m.append`), the name its result is put in is read as that function. For example, `const fn = await load(); fn()` calls `append`. When it returns different functions on different paths, it is not read
+  - A name holding a member of a module loaded later is read too. See "Modules loaded later" below
 - In TypeScript, `require('./x')` named by a string is read like an import, at the top of the file, in a `describe` block and inside a test: `const { send } = require('./mail')`, `const mail = require('./mail')`
 - What a TypeScript test calls includes the repository's components it renders as JSX elements (`<Page />`). Helpers of the file are followed whether declared with `function` or held by a `const` (`const renderPage = () => …`), including those declared inside a `describe` block. When several `describe` blocks each declare a helper of the same name, a call follows the one of the innermost block that holds it. Functions an object holds (`helpers.twice` in `const helpers = { twice: (n) => … }`) are followed too. A component the test file declares (`function Harness() { return <Field /> }`, `const Wrapper = () => <Field />`) and renders as an element is followed like a helper. Calling a helper runs the default values of its parameters (`function make(store = createStore())`), so they count too
   - A helper's parameter names what the call passes in the same position, whatever the parameter is called. For example, `r.GET()` inside `call(route, 'a')` is `GET` of the module put in `route`. What can be passed is a module loaded with `import()`, an imported name or module, and a value the test built
@@ -329,9 +330,90 @@ Python test classes are recognised as follows.
   - In a file that only runs `await import('./m')` without using the value, every test counts as calling that module (the unit), because the module does its work when loaded
   - A value set up once counts once, however often the test uses it
 - What a Python test receives is read too: the class a pytest fixture (a function decorated with `@pytest.fixture`) named like a test parameter returns or yields, and the class a test class's `setUp`, `setup_method` and the like store on `self` (`self.store = Store()`), including the methods of a base class that run (see "Python's inherited setup" under hazards). The class a test class's `autouse=True` fixture stores on `self` is read the same way, including the fixtures of its base classes; of fixtures with the same name, only the one earlier in the MRO is read. When two of them store the same name, the one nearer the test class is used, and when both `setUp` (or the like) and a fixture store it, `setUp`'s is used. A call made directly on a newly built object (`Store().append(1)`) is read as a call of that class's method, as when a local holds the object. A lambda held by a name at the top of the file (`twice = lambda n: double(n)`) is followed as a helper. Reassigning the name inside the test drops the type the fixture gave. Fixtures of other files (`conftest.py`) and lambdas held in a dict or the like are not read
-- A test that calls the entry of an HTTP test client drives the application from outside (`Test.Drives`). The client is recognised by the file importing it. Java and Kotlin: REST Assured's `given()` (`io.restassured`), MockMvc's `perform()` (`org.springframework.test.web.servlet`), WebTestClient's `exchange()` (`org.springframework.test.web.reactive.server`). TypeScript: supertest's `request()`, Hono's `app.request(…)` and `app.fetch(new Request(…))` (recognised by the shape of the call), and a Playwright test that receives the `page`, `context` or `request` fixture (`test('…', async ({ page }) => …)`), which drives the application from outside through a browser or HTTP; receiving one is enough. Playwright is recognised by the file importing `@playwright/test`, directly or through a test support file that imports it (such as `e2e/fixtures.ts` holding `base.extend(…)`). Python's and Rust's clients are not read yet
+- **What a test takes from outside its body**: the values at the top of the file, parameterized tables, modules loaded later, tools that drive the application from outside, and programs run in a child process are in the sections below. The rules every language follows are in "What a test takes from outside its body" in [adapters.md](adapters.md)
 
 Calls from tests are resolved to targets through the names each file imports from the repository, and through variables built by constructors of imported classes, like the Go adapter does. A call that cannot be resolved counts as unresolved.
+
+### Values at the top of the file
+
+The rules of "What a test takes from outside its body" in [adapters.md](adapters.md) apply to these variables in each language. Calling a value that names a function of the product (an alias) counts as a call of that function. Calling what is taken out of a list of functions counts as a call of every function in the list.
+
+| Language | Variables | How they are called |
+|---|---|---|
+| TypeScript | Variables declared at the top of the file or directly in a `describe` block (`const build = Store.build`, `const FNS = [append, remove]`), except one that is assigned another value in the same scope | Calling the variable, or what a `for…of` takes out of it |
+| Python | Names assigned once at the top of the file, other than lambda helpers. Names a test class assigns in its body (also through `staticmethod(…)`) | Calling the name, or calling it as `self.name` or as an attribute of the class. Calling what a `for` takes out of it |
+| Rust | The `const` and `static` items of the test module | Calling the name, or what a `for` takes out of it (also through `iter()` and `into_iter()`) |
+| Java | Fields of the test class (`static final List<IntUnaryOperator> FNS = List.of(Store::append, Store::remove)`) | Calling a method of the functional interface (`apply`, `applyAsInt`, `accept`, `get`, `getAsInt`, `test`, `run`, `call` and the like), also on what an enhanced for takes out of it |
+| Kotlin | Values at the top of the test file, and the properties of the test class (its `companion object` included) | Calling the name as a function or calling `invoke`, also on what a `for` takes out of it |
+
+- **How a function of the product is named**: in TypeScript, Python and Rust, by an imported name or a name through a module or a class (`Store.build`, `st.append`, `Store::build`). In Java and Kotlin, by a method reference (`Store::append`, `::top`)
+- **Lists**: arrays, lists and tuples written in place (`[a, b]`, `(a, b)`, `vec![a, b]`, `List.of(a, b)`, `listOf(a, b)`)
+- **What the initial value calls and reads**: TypeScript counts it as before, as "what runs before a test". In Python and Rust, a test that uses the value reads its initial value once. Java and Kotlin count it as a read, as before, as "fields whose initializer uses a product value"
+- **Inside a Rust macro**: a call cannot be told from a read in a macro's arguments, so the name of an alias or a list counts as a read there
+
+### Parameterized tables
+
+The rules of "What a test takes from outside its body" in [adapters.md](adapters.md) apply to these tables in each language.
+
+| Language | Table | How it matches the parameters |
+|---|---|---|
+| TypeScript | The table of `.each(table)`: an array written in place, or an outer variable whose only value is one | By position. By key, when a row is an object and the parameter destructures it |
+| Python | The table of `@pytest.mark.parametrize(names, table)` on a function or a class: a list or a tuple written in place, or a name at the top of the file holding one. A row is a value, a tuple, or `pytest.param(…)`. The table of `@pytest.fixture(params=table)` matches the parameter that takes the fixture, when the fixture returns `request.param` | By the names in a string (`"a,b"`) or a tuple, and by position |
+| Rust | rstest's `#[case(…)]` and the `#[values(…)]` on a parameter; test-case's `#[test_case(…)]` | `#[case]` matches the parameters marked `#[case]` in order, `#[test_case]` all the parameters in order (up to `=>` and `;`) |
+| Java | The method of the same class `@MethodSource` names (the one named like the test when it names none), and the field of the same class `@FieldSource` names, when the method returns, or the field holds, `Stream.of`, `List.of` or `Arrays.asList` written in place | By position when a row is `Arguments.of(…)`, else the first parameter |
+| Kotlin | As in Java (also a `@JvmStatic` method of the `companion object`); `listOf` and `arrayOf` are read too | As in Java |
+
+- **Calls in a table**: the method or field that holds a table is read as running with the test, and the calls in the table's function literals count as the test's
+- **Tables that cannot be read**: `@MethodSource("pkg.Class#method")` naming a method of another class, a table built by a function, a comprehension and the like. Calling a parameter of such a table counts as unresolved
+- **kotest's `withData`**: not read, since hadome does not read kotest specs as tests
+
+### Modules loaded later
+
+- **TypeScript**
+  - `(await import(m)).name` and `.default` are read as that name of the module, also when assigned in `beforeAll`
+  - A statement in a `describe` block or a hook that loads a module into an outer variable is part of the body fingerprint of the tests that use the variable ([adapters.md](adapters.md), "The body's fingerprint")
+  - `vi.importActual(m)` and `jest.requireActual(m)` are read like `import(m)`: they take the real module out in a test that mocks it. The grammar reads `await vi.importActual<T>(m)` as comparisons; it is read the same way
+- **Python**: `importlib.import_module("a.b")` naming the module by a string, and `importlib.reload(mod)` of a module so loaded, are read like an import, at the top of the file or in a test. A module loaded by anything but a string is an unknown value
+- **Go, Rust, Java, Kotlin**: there is no way to load a module named by a string. Java's `Class.forName` is reflection and is not read
+
+### Tools that drive the application from outside
+
+A test that drives the application with a tool drives it from outside (`Test.Drives`). The tool is recognised by the file importing it. Go's tools are in "How each language is read" in [adapters.md](adapters.md).
+
+| Language | The tool's entry | Import |
+|---|---|---|
+| Java, Kotlin | REST Assured's `given()` | `io.restassured` |
+| Java, Kotlin | MockMvc's `perform()` | `org.springframework.test.web.servlet` |
+| Java, Kotlin | WebTestClient's `exchange()` | `org.springframework.test.web.reactive.server` |
+| Java, Kotlin | The request methods of Spring's `TestRestTemplate` (`getForObject`, `postForEntity`, `exchange` and the like) | `org.springframework.boot.test.web.client` |
+| Java, Kotlin | Making a class of Playwright for Java, Selenium or Selenide, or calling a static method or function of one (`Playwright.create()`, `new ChromeDriver()`, `open(…)`) | `com.microsoft.playwright`, `org.openqa.selenium`, `com.codeborne.selenide` |
+| Kotlin | Ktor's `testApplication { }` | `io.ktor.server.testing` |
+| TypeScript | supertest's `request()` | `supertest` |
+| TypeScript | Hono's `app.request(…)`, when the first argument is a string starting with `/` or `new Request(…)`, or the object is a name imported from the repository | None (recognised by the shape of the call) |
+| TypeScript | `app.fetch(new Request(…))`, which hands a request in memory to an application that takes HTTP in the shape of fetch | None (recognised by the shape of the call) |
+| TypeScript | A test that receives Playwright's fixture `page`, `context`, `request` or `browser` (`test('…', async ({ page }) => …)`), which drives the application from outside through a browser or HTTP. Receiving one is enough | `@playwright/test`, or a test support file that imports it (such as `e2e/fixtures.ts` holding `base.extend(…)`), also through another support file |
+| TypeScript | A test that receives a fixture made by `base.extend(…)` whose definition takes one of the fixtures above, or a fixture made from them (`operatorPage: async ({ page }, use) => …`) | As above. Fixtures made in the test file and in the test support files it imports are followed as far as they go |
+| Python | A test that receives pytest-playwright's fixture `page`, `context`, `browser` or `new_context` | A file listing the repository's dependencies (`pyproject.toml`, `setup.cfg`, `setup.py`, `Pipfile`, `requirements*.txt`) names Playwright, or a Python file imports Playwright or pytest-playwright |
+| Python | Calling a name imported from Playwright (`sync_playwright()`) or Selenium (`webdriver.Chrome()`) | `playwright.sync_api`, `playwright.async_api`, `selenium` |
+| Python | Making Django's `Client()` or `AsyncClient()`, or Django REST framework's `APIClient()`. Calling `self.client` in a test of a class extending `unittest.TestCase` | `django.test`, `rest_framework.test` |
+| Rust | A call into thirtyfour or fantoccini (`WebDriver::new`, `ClientBuilder::native()`) | `use thirtyfour…`, `use fantoccini…`, or a path in the call naming the crate |
+
+- A test that builds the product's application and hands it requests (FastAPI's `TestClient(app)`, Flask's `app.test_client()`, axum's `router().oneshot(…)`) is read as calling product code, as before
+
+### Programs in a child process
+
+The rules of "What a test takes from outside its body" in [adapters.md](adapters.md) apply to these calls in each language.
+
+| Language | The API that starts it | The program, and what it is given |
+|---|---|---|
+| TypeScript | `child_process`'s `execFile(Sync)`, `spawn(Sync)`, `exec(Sync)` and `fork`; execa's `execa`, `execaSync`, `execaNode` and `execaCommand(Sync)` | `node`, `process.execPath`, `tsx`, `ts-node` or `bun`, and the script's path. `fork` and `execaNode` take the path alone. The command string of `exec` is split at spaces only when it has no shell characters |
+| Python | `subprocess`'s `run`, `call`, `check_call`, `check_output` and `Popen` | `sys.executable`, `python` or `python3`, and the script's path or `-m module` (`pkg/mod.py` or `pkg/mod/__main__.py`). Code given with `-c` counts as nothing |
+| Rust | `std::process::Command`, assert_cmd | `env!("CARGO_BIN_EXE_name")`, `Command::cargo_bin("name")`, `cargo_bin!("name")`: the `main` of `src/bin/name.rs` or `src/bin/name/main.rs`, or of `src/main.rs` for the package's own name |
+| Java, Kotlin | `ProcessBuilder`, `Runtime.getRuntime().exec` | `java` and the full name of a class of the repository: that class's `main`, or for the file class of a Kotlin file (`MainKt`) the top-level `main` of its package. A jar given with `-jar` is unresolved |
+
+- **What a TypeScript or Python script calls**: the product functions the script's top-level code calls (`File.Calls`), in Python also those inside `if __name__ == "__main__":`. When it calls none, the file's unit
+- **Where a path starts**: a path built from `__dirname`, `import.meta.url` or `Path(__file__)` starts at the test's file. When the call gives a `cwd` hadome can read, the path starts there. Any other path is looked for from the nearest directory above the test that holds a `package.json` (TypeScript), or a `pyproject.toml`, `setup.cfg`, `pytest.ini` or `tox.ini` (Python), and from the root, and used when exactly one file is found
+- **How a path is built**: TypeScript's `path.join`, `path.resolve`, `path.dirname`, `new URL(…, import.meta.url)` and `fileURLToPath`, and Python's `Path(…) / "x"`, `.parent`, `.resolve()`, `os.path.join`, `os.path.dirname` and `str(…)` are read, also through an outer variable whose only value is one (`const SCRIPT = path.join(__dirname, 'build.mjs')`, `ROOT = Path(__file__).parent`)
 
 ### Kinds of values in tests
 
@@ -360,6 +442,10 @@ There are three kinds of values.
    - An expression making one of the repository's classes is of that class
    - Another variable gives that variable's kind
    - What a function of the repository returns is unknown
+   - The name of Python's `with expr as name` and `async with` is of an outside type when the expression is. When the expression is a class of the repository, the name is of that class only when the class's `__enter__` (`__aenter__`) returns `self`; otherwise it is unknown. When the expression's kind is unknown (such as what a fixture hands over), the name's kind is not decided, as before. Deciding it would make methods that were not counted before unresolved
+   - The result of Python's built-in `open(…)` is of an outside type
+   - The `it` (or a named parameter) of the lambda of Kotlin's scope functions `use`, `let` and `also` has the kind of the value they receive, within the lambda only. The result of `use` and `let` has the kind of the lambda's last expression. When the received value's kind is unknown, it is not decided, for the same reason as Python's `with`
+   - A Kotlin expression making a class of an outside library (`File(p)`) is of an outside type
 3. **An element taken out**: by index (`xs[0]`), by a loop (`for (const g of xs)`, `for g in xs`) or by destructuring (`const [g] = xs`)
    - It has the kind of the container's elements. The elements of a container made only of outside types (`string[][]`) are of an outside type
    - The elements of a container whose element kind is unknown are unknown
@@ -370,6 +456,8 @@ There are three kinds of values.
    - A method of a value of an outside type (`FRAMES.map(…)`) is not counted as a call; the value counts as read instead. Otherwise a test that reads a value of the product would fail `tests/guards-nothing`
    - A method of a value of one of the repository's types counts as a target, that type's method. Example: `api.get()` with `export const api = new Api()` is `Api.get`
    - A method of a value its declaration does not decide counts as a target named after the value, as before (`config.load()` is `config.load`)
+
+**Kotlin's extension functions**: when a method call on a value that is not a product class has the name of a top-level product function the file can see (`channel.awaitItem()`), it counts as a call of that extension function. The same goes for a value of an outside type, an unknown value, and what a call returns. Only leaving out the methods of outside values would fail tests that call the product's extension functions in `tests/guards-nothing`.
 
 **Values written in place**: when a method is called on a value written in place rather than on a name, the same steps decide it. For example, `(st as any).makeStore()` is decided by `st`, as `any` decides nothing, and `((Store) o).add(1)`, `(o as Store).add(1)` and `new Store().add(1)` are `Store.add`. A method of what a call returns (`makeStore().add(1)`) is not counted, though: checks such as `expect(x).toBe(1)` and `assertThat(x).isEqualTo(1)` have the same shape, so counting them as unresolved would give almost every test an unresolved call.
 
@@ -578,6 +666,7 @@ At the top level of a file, the Kotlin grammar may read annotations with argumen
 - A TypeScript `extends` naming a package in `node_modules` (`@tsconfig/node20/tsconfig.json`), and the subpath table of `exports` in `package.json`. Both rarely decide an alias or a package's source
 - Treating a file imported only from test files as a test support file. A file's role is decided before its imports are read, and changing roles after reading the imports would split each language's reading in two
 - Zero values that need type inference (functions without a written result type, and user-defined types)
+- Tests driven by Cypress's `cy`, and Vue and Svelte files. There is no repository at hand to check them in the field
 - Reading constants of other files to tell constants whose value is the zero value. Following imports needs each language's way of reading modules, which `Mutants` does not have. A constant it cannot read is broken, so no test gap goes unseen
 - Removing Rust macro calls (`println!` and the like). A macro may hold declarations or control flow
 - Flipping Python's `is` and `in`

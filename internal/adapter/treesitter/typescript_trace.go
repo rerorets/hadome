@@ -38,6 +38,7 @@ type tsTrace struct {
 func (r *typescript) trace(files []*file, t *tables, a *facts.Analysis) {
 	repo, sup := tsRepoTypes(a), supers{}
 	defer sup.fill(a)
+	defer keepFileCalls(r.fileCalls, a)
 	funcs, fileAt := map[string]bool{}, map[string]int{}
 	for i, file := range a.Files {
 		fileAt[file.Path] = i

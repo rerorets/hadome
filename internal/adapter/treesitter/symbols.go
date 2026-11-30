@@ -6,6 +6,7 @@
 package treesitter
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/rerorets/hadome/internal/facts"
@@ -59,6 +60,18 @@ func fallback(text string) bool {
 		strings.HasPrefix(text, "_ ") // Rust's catch-all match arm
 }
 
+// keys returns the keys set to true, sorted.
+func keys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k, v := range m {
+		if v {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func set(items ...string) map[string]bool {
 	m := map[string]bool{}
 	for _, i := range items {
@@ -108,4 +121,12 @@ func scopeOf(params []string) int {
 		return -1
 	}
 	return 0
+}
+
+// keepFileCalls records, by path, the functions of the repository the top-level code of each file
+// calls (File.Calls): what a test that runs the file as a script calls.
+func keepFileCalls(into map[string][]string, a *facts.Analysis) {
+	for _, f := range a.Files {
+		into[f.Path] = f.Calls
+	}
 }

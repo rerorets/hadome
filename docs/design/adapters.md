@@ -342,7 +342,7 @@ These change how the test runs rather than its name, so they are part of the fin
 - time limits (`@Timeout`, `@pytest.mark.timeout`)
 - tags that decide which runs include the test (`@Tag`, `@pytest.mark.slow`)
 
-In Python and TypeScript, the setup that runs before a test is part of the fingerprint too. Tests with the same body under different setup check different things. For example, `TestA` and `TestB` in one file hold tests with the same body and build different things in `setUp`. Or tests with the same body in different `describe` blocks each use their own block's `const KEYS = …`.
+In Python and TypeScript, the setup that runs before a test is part of the fingerprint too. Tests with the same body under different setup check different things. For example, `TestA` and `TestB` in one file hold tests with the same body and build different things in `setUp`. Or tests with the same body in different `describe` blocks each use their own block's `const KEYS = …`. In TypeScript, a statement that loads a module into an outer variable (`const { add } = require('./calc')`, `x = (await import('./m')).default` in `beforeAll`) is part of the setup of the tests that use the variable too. Tests that load different modules check different things.
 
 ### Build conditions
 
@@ -363,7 +363,7 @@ People never classify tests. What a test guards is mostly worked out by machine,
 
 | Piece | Who provides it | How |
 |---|---|---|
-| Target (the entry point the test exercises) | Inferred by the adapter | The functions and methods the test body calls in non-test code. Unexported ones are targets too when a test can call them (for example `limiter.batch`, called by a Go test in the same package). Each is a `Call` with how many times it is called and with how many distinct scopes (the argument where the user or tenant goes; [rules-tests.md](rules-tests.md) defines both). When the call target cannot be identified (a method on a value whose type is unknown, a variable holding a function, a function of a package that could not be read), it is `unknown`. A declaration overrides the inference only when it is wrong |
+| Target (the entry point the test exercises) | Inferred by the adapter | The functions and methods the test body calls in non-test code. Unexported ones are targets too when a test can call them (for example `limiter.batch`, called by a Go test in the same package). Each is a `Call` with how many times it is called and with how many distinct scopes (the argument where the user or tenant goes; [rules-tests.md](rules-tests.md) defines both). When the call target cannot be identified (a method on a value whose type is unknown, a variable holding a function whose value cannot be read, a function of a package that could not be read), it is `unknown`. A declaration overrides the inference only when it is wrong |
 | Viewpoint | Not declared | Hard to infer and costly to write. The guarded scope is the set of inferred targets |
 | Invariant link | Mostly inferred from the shape of the test's calls. The test's author writes one line only for product-specific invariants and for types without a shape | `guards: <invariant>` in the doc comment |
 
@@ -373,6 +373,29 @@ func TestSavedRowsSurviveRestart(t *testing.T) {
 ```
 
 The adapter only collects `key: value` lines (a lower-case key, a colon, a value) from the doc comment into `Declared`, one entry per line, with whitespace normalised. The doc comment is the run of comments that ends on the line right before the test. Rust attributes, Java and Kotlin annotations and Python decorators may sit between the comment and the test. In Python the docstring is read as a doc comment too. A comment set apart by a blank line is not read. The adapter does not know which keys exist. What a key means is decided by the rule that reads it ([rules-tests.md](rules-tests.md) for `guards`).
+
+### What a test takes from outside its body
+
+A test also runs product code through what is written outside its body. Examples: `make = Store.make` at the top of the file, the rows of a parameterized table, a browser, a script run in a child process. The adapters read these by the rules below in every language. How each language writes them is in "How each language is read" below for Go, and in "Tests" in [adapters-treesitter.md](adapters-treesitter.md) for the other languages.
+
+The shape of the analysis result does not change. Everything goes into `Test.Calls`, `Reads`, `Unresolved` and `Drives`.
+
+| What is written | How it is read |
+|---|---|
+| **Values at the top of the file** (`make = Store.make`, `FNS = [append, remove]`, `shared = create_store()`) | A value that names a product function without calling it is an alias of that function. Calling it counts as calling that function (`Calls`), and using it without calling counts as reading it (`Reads`). Taking an element out of a list of product functions and calling it counts as calling every function in the list. A value that calls product code counts that call once among the calls of a test that uses the value. A value that uses a product value (`LIMIT = store.MAX`) counts as read by a test that uses it |
+| **Parameterized tables** | A table runs with the test, so the calls in it, those in function literals included, count as the test's. Calling a parameter that holds references to product functions counts as calling the functions of every row; not calling it counts as reading them. Calling a parameter that holds function literals does not count as unresolved, because the calls inside are already counted. A table held by a variable whose value is a table written in place is read as if written in place. Calling a parameter of a table that cannot be read (built by a function, a comprehension and the like) counts as unresolved |
+| **Tools that drive the application from outside** (a browser, an HTTP test client) | A test that drives the application with such a tool sets `Test.Drives`. Such a test is not `tests/guards-nothing`, and does not count as guarding any function ([rules-tests.md](rules-tests.md)) |
+| **Programs of the repository run in a child process** | A call that hands a program running the repository's language (`node`, `python`, `go run`, `java`, a binary Cargo builds) a file or package of the repository written as a literal counts as calling that program. In Go, Rust, Java and Kotlin it calls `main`; in TypeScript, JavaScript and Python it calls the product functions the script's top-level code calls (`File.Calls`). When the top-level code calls none, it calls the file's unit |
+
+- **Which tests count them**: a value at the top of the file counts only for the tests that use it. Tests outside the scope that declares it do not count it
+- **Values not read**: a value the test assigns to the same name again, and a name assigned twice at the top of the file
+- **Child processes that cannot be read**: when a program runs the repository's language but what it is given is not a literal, or matches no file or two or more, the call counts as unresolved. When such calls increase, a person checks them with exit code `3`. Other programs, such as git or docker, count nothing, as before
+- **Hazards in the configuration**: when a call that starts a program is added to `rules.tests.hazards` (for example `execSync`), it counts as both: as that hazard, and as a call of the program it runs. The same in every language
+- **Left out**
+  - Reflection (Java's `Class.forName`, Python's `getattr(mod, "name")`). It decides the target from a string, which cannot be read reliably from the syntax
+  - Starting through a shell (`exec("cd x && node a.mjs")`, `shell=True`). It would mean reading a shell's grammar. Such calls are not unresolved either
+  - Finding the page or API file from an E2E test's URL (building a table of URLs from Next.js's `app/` or from `app.get('/path')`). It is a separate, large feature
+- **Invariant**: no code is run and no process is started. The rule for child processes, too, only reads the literals given to the call that starts one
 
 ### Identified or not
 
@@ -412,7 +435,27 @@ Files split by build conditions (the `//go:build` line, and file name suffixes s
 - Whether two files can be built together is whether some set of tags satisfies both conditions (`File.Build`; "Build conditions" below)
 - When more than one declaration is left, the one in the first file in path order is read, so that the same files always give the same facts
 
-Calling a variable that holds a method value (`f := s.Append`) counts as a call of that method.
+Calling a variable that holds a method value (`f := s.Append`) counts as a call of that method. So does a function value (`f := store.Append`).
+
+Variables of the test package are read by the rules of "What a test takes from outside its body" above, too.
+
+- Calling a variable that holds a function or method value (`var build = store.Store{}.Build`) counts as calling that function. Calling what a range takes out of a list of them (`var fns = []func(int) int{store.Append, store.Remove}`) counts as calling all of them
+- A test that uses a variable reads its initial value once, with the imports of the file that declares the variable. The product code the initial value calls (`var shared = store.New()`) counts among that test's calls
+
+A table-driven test is read from the rows of a composite literal (a slice, an array or a map) it ranges over, held by a local variable or by a variable of the test package.
+
+- A row's fields match the struct's fields by key or by position. `tc.run(1)` counts as calling the function held in `run` of every row
+- The calls inside a function literal written in a row count among the test's calls where the table is read. Calling that field does not count as unresolved
+- A table built by a function is not read. Calling its field counts as unresolved, as before
+
+A test that calls playwright-go's `playwright.Run` or chromedp's `chromedp.Run` drives the application from outside through a browser (`Test.Drives`).
+
+A call of `exec.Command` or `exec.CommandContext` that hands a package to `go run` or `go build` counts as calling that package's `main`.
+
+- The package is read as a path relative to the test package's directory (`go test` runs there), as a file, or as an import path. Flags are skipped
+- When the package is not a literal, or is no `package main` of the repository, the call counts as unresolved
+
+An imported name is taken from the last element of the path. As goimports does, `go-x` and `x-go` are read as `x`, and `gopkg.in/yaml.v3` as `yaml`. The name a package declares is not in its path.
 
 Variables are read per function. A variable or parameter declared in a helper or a function literal hides one of the same name outside it. A function literal also sees the variables of the function around it (`t.Run("x", func(t *testing.T) { tc.store.Append() })`). A helper does not see the variables of the test that calls it. Calls inside a helper are read with the imports of the helper's file.
 

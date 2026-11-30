@@ -5,6 +5,8 @@
 
 package treesitter
 
+import "strings"
+
 // What a value in a Python test is (vkind), by the locals that hold it.
 
 // kindOf is what a value of the test is (vkind): an outside value built from literals, built-ins
@@ -40,6 +42,9 @@ func (w *pyWalk) kindOf(v *node) vkind {
 func (w *pyWalk) callKind(v *node) vkind {
 	f := w.pf.f
 	fn := v.ChildByFieldName("function")
+	if w.pf.importlib(f.text(fn), "import_module") || w.pf.importlib(f.text(fn), "reload") {
+		return vkind{} // a module, perhaps of the repository
+	}
 	if fn.Kind() == "attribute" {
 		return w.kindOf(fn.ChildByFieldName("object")).member()
 	}
@@ -121,6 +126,9 @@ func (w *pyWalk) bindLocals(target *node, k vkind) {
 		name := f.text(target)
 		w.locals[name] = true
 		delete(w.vars, name) // reassigning a fixture's name drops what the fixture gave
+		delete(w.rows, name)
+		delete(w.opaque, name)
+		delete(w.spaces, name)
 		w.kinds[name] = k
 		if k.repo != "" {
 			w.vars[name] = k.repo
@@ -154,4 +162,52 @@ func (w *pyWalk) importedMember(owner, obj, attr string) string {
 		return ""
 	}
 	return owner + "." + attr
+}
+
+// withAs binds the names a with statement gives what its context manager enters: with open(p) as f,
+// or async with Client() as c. An outside value enters an outside value. An object of the
+// repository's class enters itself only when the class's __enter__ (or __aenter__) returns self;
+// anything else it enters is unknown. A context manager of unknown kind (one a fixture hands over)
+// binds nothing, as before, so the methods of what it enters count as nothing rather than as
+// unresolved.
+func (w *pyWalk) withAs(n *node) {
+	alias := n.ChildByFieldName("alias")
+	if p := n.Parent(); p == nil || p.Kind() != "with_item" || alias == nil || alias.NamedChildCount() == 0 {
+		return
+	}
+	k := w.kindOf(n.NamedChild(0))
+	switch {
+	case !k.known():
+		return
+	case k.repo != "" && !w.entersSelf(k.repo):
+		k = vkind{}
+	}
+	w.bindLocals(alias.NamedChild(0), k)
+}
+
+// entersSelf reports whether the repository's class id, module.Class, returns self from the
+// __enter__ or __aenter__ it declares.
+func (w *pyWalk) entersSelf(id string) bool {
+	name := lastElem(id)
+	c, ok := w.pf.classIn(strings.TrimSuffix(id, "."+name), name)
+	if !ok {
+		return false
+	}
+	for _, name := range []string{"__enter__", "__aenter__"} {
+		if m := c.pf.method(c.n, name); m != nil {
+			returns, others := 0, 0
+			walk(m.ChildByFieldName("body"), func(x *node) bool {
+				if x.Kind() == "return_statement" {
+					if v := value(x); v != nil && c.pf.f.text(v) == "self" {
+						returns++
+					} else {
+						others++
+					}
+				}
+				return x.Kind() != "function_definition" && x.Kind() != "lambda"
+			})
+			return returns > 0 && others == 0
+		}
+	}
+	return false
 }

@@ -220,6 +220,7 @@ func (w *tsWalk) loop(n *node) {
 		}
 	}
 	w.bindLocals(n.ChildByFieldName("left"), k)
+	w.loopRows(n)
 }
 
 // bindLocals makes the names a pattern declares locals of the test that hold what they take from a

@@ -26,6 +26,12 @@ type rustScope struct {
 	spaces  map[string]string // local name -> module location
 	helpers map[string]*node
 	mocks   []*node
+	// values are the constants and statics of the module by their value, and aliases those of them
+	// that name functions of the repository (see bindValues).
+	values  map[string]*node
+	aliases map[string][]string
+	// drivers are the local names the module takes from a crate that drives a browser.
+	drivers map[string]bool
 }
 
 // tests reads a test file whole, or a source file's #[cfg(test)] modules.
@@ -43,10 +49,12 @@ func (r *rust) tests(f *file, t *tables) []facts.Test {
 }
 
 func (r *rust) moduleTests(f *file, t *tables, body *node, prefix string, inline bool) []facts.Test {
-	sc := &rustScope{f: f, r: r, t: t, names: map[string]string{}, spaces: map[string]string{}, helpers: map[string]*node{}}
+	sc := &rustScope{f: f, r: r, t: t, names: map[string]string{}, spaces: map[string]string{}, helpers: map[string]*node{},
+		values: map[string]*node{}, aliases: map[string][]string{}, drivers: map[string]bool{}}
 	for _, u := range append(uses(f, f.root), uses(f, body)...) {
 		sc.bind(u, inline)
 	}
+	sc.bindValues(body)
 	var tests []*node
 	for _, c := range named(body) {
 		if c.Kind() != "function_item" {
@@ -85,6 +93,9 @@ func (sc *rustScope) bind(u useLeaf, inline bool) {
 	}
 	loc, internal := sc.r.resolve(sc.f.path, segs)
 	last := segs[len(segs)-1]
+	if rustDrivers[segs[0]] {
+		sc.drivers[u.local] = true
+	}
 	switch {
 	case !internal:
 	case last == "*":
@@ -120,7 +131,8 @@ func (sc *rustScope) test(name string, fn *node) facts.Test {
 		t.fileHazard(facts.HazardMock, m)
 	}
 	w := &rustWalk{sc: sc, t: t, vars: map[string]string{}, locals: map[string]bool{}, kinds: map[string]vkind{},
-		walking: map[string]bool{}}
+		walking: map[string]bool{}, rows: map[string][]string{}, used: map[string]bool{}}
+	w.cases(nodes[:len(nodes)-1], fn)
 	w.walk(fn.ChildByFieldName("body"))
 	return t.done()
 }
@@ -134,6 +146,10 @@ type rustWalk struct {
 	// not the repository's.
 	kinds   map[string]vkind
 	walking map[string]bool
+	// rows are the names bound to functions of the repository by the cases of the test or a loop
+	// over a list of them, and used the constants and statics whose value the walk has read.
+	rows map[string][]string
+	used map[string]bool
 }
 
 func (w *rustWalk) walk(body *node) {
@@ -141,10 +157,10 @@ func (w *rustWalk) walk(body *node) {
 }
 
 func (w *rustWalk) visit(n *node, kind string) bool {
-	f := w.sc.f
 	if p := n.Parent(); p != nil && p.Kind() == "for_expression" && p.ChildByFieldName("pattern") == n {
 		// the walk takes each of a loop's children on its own, the declared names first
 		w.bindLocals(n, w.kindOf(p.ChildByFieldName("value")).element())
+		w.loopRows(n, p.ChildByFieldName("value"))
 	}
 	switch kind {
 	case "let_declaration":
@@ -155,11 +171,27 @@ func (w *rustWalk) visit(n *node, kind string) bool {
 	case "call_expression":
 		w.call(n)
 	case "identifier", "crate", "super":
-		if w.product(f.text(n)) && n.Parent() != nil && n.Parent().Kind() != "token_tree" { // macroNames counts those
-			w.t.readName(n, rustUses)
-		}
+		w.identifier(n)
 	}
 	return true
+}
+
+// identifier reads a name the test uses: a name of the product, a name bound to the rows of a
+// table, or a constant or static of the module, whose value it uses.
+func (w *rustWalk) identifier(n *node) {
+	p := n.Parent()
+	if p == nil || p.Kind() == "token_tree" { // macroNames counts those
+		return
+	}
+	name := w.sc.f.text(n)
+	_, rows := w.rows[name]
+	_, alias := w.sc.aliases[name]
+	if (w.product(name) || rows || (alias && !w.locals[name])) && (p.Kind() != "for_expression" || !isField(p, "pattern", n)) {
+		w.t.readName(n, rustUses)
+	}
+	if !w.locals[name] {
+		w.useValue(name)
+	}
 }
 
 var rustUses = useGrammar{
@@ -223,7 +255,9 @@ func (w *rustWalk) macroNames(n *node) {
 			return true
 		}
 		name := f.text(c)
-		if w.product(name) {
+		_, rows := w.rows[name]
+		_, alias := w.sc.aliases[name]
+		if w.product(name) || rows || (alias && !w.locals[name]) {
 			w.t.test.Reads++
 		} else if body, ok := w.sc.helpers[name]; ok && !w.walking[name] {
 			w.walking[name] = true
@@ -241,10 +275,17 @@ func (w *rustWalk) call(n *node) {
 	w.t.assertion(callee, w.sc.t.asserts)
 	if cat, ok := w.sc.t.calls[callee]; ok {
 		w.t.hazard(cat, n)
+		w.process(n) // a binary it starts counts as well as the hazard the configuration names
 		return
 	}
 	if w.sc.r.automocks[strings.SplitN(callee, "::", 2)[0]] {
 		w.t.hazard(facts.HazardMock, n)
+		return
+	}
+	if w.drives(callee) {
+		w.t.test.Drives = true
+	}
+	if w.process(n) {
 		return
 	}
 	target := ""
@@ -252,6 +293,10 @@ func (w *rustWalk) call(n *node) {
 	case "identifier":
 		if tg, ok := w.sc.names[callee]; ok {
 			target = tg
+		} else if rows, ok := w.rowsOf(callee); ok {
+			for _, r := range rows {
+				w.t.call(r, nil)
+			}
 		} else if body, ok := w.sc.helpers[callee]; ok && !w.walking[callee] {
 			w.walking[callee] = true
 			w.walk(body)
@@ -301,75 +346,4 @@ func (w *rustWalk) scoped(p, name string) string {
 		return loc + "." + name
 	}
 	return ""
-}
-
-// testCases reads the test-case cases among the attributes before fn: their checked results, and
-// the cases that do not run.
-func (sc *rustScope) testCases(t *testFacts, attrs []*node, fn *node) {
-	cases, ignored := 0, 0
-	for _, a := range attrs {
-		c, ok := rustTestCase(sc.f, a)
-		if !ok {
-			continue
-		}
-		cases++
-		switch {
-		case c.ignored:
-			ignored++
-			t.skipIf(c.reason, a)
-		case c.expects:
-			t.test.Asserts++ // the case fails unless the function returns what follows =>
-		}
-	}
-	if cases > 0 && ignored == cases {
-		t.skip(t.test.Skip.Reason, fn)
-	}
-}
-
-// rustCase is one #[test_case(inputs => result ; "description")] of the test-case crate.
-type rustCase struct {
-	expects bool   // => names what the function must return or do
-	ignored bool   // => ignore or => inconclusive: the case does not run
-	reason  string // the reason of => ignore["reason"]
-}
-
-// rustTestCase reads an attribute item as a case of the test-case crate.
-func rustTestCase(f *file, item *node) (rustCase, bool) {
-	var c rustCase
-	if item.Kind() != "attribute_item" || item.NamedChildCount() == 0 {
-		return c, false
-	}
-	attr := item.NamedChild(0)
-	args := rustCaseArgs(f, attr)
-	if args == nil {
-		return c, false
-	}
-	for i := uint(0); i+1 < args.ChildCount(); i++ {
-		if args.Child(i).Kind() != "=>" {
-			continue
-		}
-		c.expects = true
-		if next := args.Child(i + 1); next.Kind() == "identifier" && (f.text(next) == "ignore" || f.text(next) == "inconclusive") {
-			c.ignored = true
-			if r := args.Child(i + 2); r != nil && r.Kind() == "token_tree" && r.NamedChildCount() > 0 {
-				c.reason = unquote(f.text(r.NamedChild(0)))
-			}
-		}
-		break
-	}
-	return c, true
-}
-
-// rustCaseArgs returns the arguments of a #[test_case(...)] attribute, or nil for any other one.
-func rustCaseArgs(f *file, attr *node) *node {
-	if attr.Kind() != "attribute" || attr.NamedChildCount() < 2 {
-		return nil
-	}
-	if p := f.text(attr.NamedChild(0)); p != "test_case" && p != "test_case::test_case" {
-		return nil
-	}
-	if args := attr.NamedChild(1); args.Kind() == "token_tree" {
-		return args
-	}
-	return nil
 }

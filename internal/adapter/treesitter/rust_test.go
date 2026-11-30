@@ -216,3 +216,41 @@ tests::none_runs calls=1 asserts=0 skip="not ready"
 tests::rstest_full calls=1 asserts=0
 tests::some_ignored calls=1 asserts=1 skipIf="slow on large inputs"`)
 }
+
+// viewpoint: behaviour
+// target: the Rust reader
+// A helper of the test module is walked wherever a test calls it: twice when the test calls it
+// twice, and once in each of two tests. A helper that calls itself is walked once per call from
+// the test, not forever.
+func TestRustHelpersAreWalkedAtEveryCall(t *testing.T) {
+	expect(t, testReach(t, "rust",
+		"Cargo.toml", "[package]\nname = \"app\"\n",
+		"src/lib.rs", `pub fn append(x: i32) -> i32 { x }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(x: i32) { append(x); }
+
+    fn again(x: i32) {
+        append(x);
+        if x > 0 { again(x - 1); }
+    }
+
+    #[test]
+    fn twice() {
+        put(1);
+        put(2);
+    }
+
+    #[test]
+    fn once() { put(1); }
+
+    #[test]
+    fn recursive() { again(3); }
+}
+`), `tests::once calls=[src.append×1] unresolved=0 reads=0 drives=false
+tests::recursive calls=[src.append×1] unresolved=0 reads=0 drives=false
+tests::twice calls=[src.append×2] unresolved=0 reads=0 drives=false`)
+}

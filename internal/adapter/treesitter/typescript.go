@@ -28,6 +28,9 @@ type typescript struct {
 	// supports are the test support files read as a test's helpers, by path.
 	supports map[string]*tsFile
 	kinds    *tsKinds // what the names of the files stand for
+	// fileCalls are the functions of the repository the top-level code of each file of the code
+	// calls (facts.File.Calls), by path.
+	fileCalls map[string][]string
 }
 
 // grammar parses .ts, .mts and .cts with the TypeScript grammar and every other file with the TSX
@@ -81,6 +84,7 @@ func supportFile(f *file, named *regexp.Regexp) bool {
 
 func (r *typescript) index(v engine.Version, files []*file) {
 	r.files, r.modules, r.scopes, r.supports = map[string]*file{}, map[string]*tsModule{}, map[string]int{}, map[string]*tsFile{}
+	r.fileCalls = map[string][]string{}
 	r.kinds = newTSKinds(r)
 	r.project = newTSProject(v.FS, files)
 	for _, f := range files {

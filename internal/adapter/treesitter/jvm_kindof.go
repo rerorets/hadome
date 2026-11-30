@@ -5,6 +5,11 @@
 
 package treesitter
 
+import (
+	"strings"
+	"unicode"
+)
+
 // What a value in a Java or Kotlin test is (vkind), by the locals that hold it.
 
 // typeKind is what a value of a type written in the walker's file is.
@@ -30,6 +35,7 @@ func (w *jvmWalk) nameKind(name string) vkind {
 // bindLocal makes a name a local of the test holding a value of kind k.
 func (w *jvmWalk) bindLocal(name string, k vkind) {
 	w.locals[name] = true
+	delete(w.rows, name)
 	if w.kinds == nil {
 		w.kinds = map[string]vkind{}
 	}
@@ -164,7 +170,12 @@ func (w *jvmWalk) ktCallKind(e *node) vkind {
 	if class := w.jf.ktBuilt(e); class != "" && w.jf.j.isClass(class) {
 		return repoKind(class)
 	}
+	if k, ok := w.ktLambdaResult(e); ok {
+		return k
+	}
 	switch name := f.text(callee); {
+	case callee.Kind() == "identifier" && w.jf.external[name] && name != "" && unicode.IsUpper(rune(name[0])) && !w.locals[name]:
+		return outsideKind // a class of outside the repository made: File(p)
 	case callee.Kind() == "identifier" && ktBuilders[name] && w.jf.names[name] == "" && w.helper(name).n == nil:
 		return w.literalKind(e.NamedChild(1), w.ktKindOf)
 	case callee.Kind() == "navigation_expression" && callee.NamedChildCount() == 2:
@@ -200,6 +211,7 @@ func (w *jvmWalk) ktLoop(decl, over *node) {
 	switch decl.Kind() {
 	case "variable_declaration":
 		w.bindLocal(w.jf.f.text(decl.NamedChild(0)), k)
+		w.loopRows(w.jf.f.text(decl.NamedChild(0)), over)
 	case "multi_variable_declaration":
 		for _, v := range named(decl) {
 			if v.Kind() == "variable_declaration" {
@@ -218,4 +230,116 @@ func (w *jvmWalk) javaLoop(n *node) {
 	}
 	k := w.typeKind(p.ChildByFieldName("type")).or(func() vkind { return w.javaKindOf(p.ChildByFieldName("value")).element() })
 	w.bindLocal(w.jf.f.text(n), k)
+	w.loopRows(w.jf.f.text(n), p.ChildByFieldName("value"))
+}
+
+// ktScopeTakers are the scope functions whose lambda takes the receiver as it, or as its one named
+// parameter: File(p).bufferedReader().use { it.readText() }.
+var ktScopeTakers = set("use", "let", "also")
+
+// ktScopeLambda walks the lambda of use, let or also with its parameter, it unless named, bound to
+// what the receiver is, when that is known, and reports whether it did. The binding holds only
+// inside the lambda. A parameter of a receiver of unknown kind stays unbound, as the parameters of
+// other lambdas are, so its methods count as nothing rather than as unresolved.
+func (w *jvmWalk) ktScopeLambda(lambda *node) bool {
+	recv := ktScopeReceiver(w.jf.f, lambda)
+	if recv == nil {
+		return false
+	}
+	k := w.ktKindOf(recv)
+	if !k.known() {
+		return false
+	}
+	param := ktLambdaParam(w.jf.f, lambda)
+	restore := w.hold(param)
+	w.bindLocal(param, k)
+	for _, c := range named(lambda) {
+		w.walk(c, ktLoops, w.ktVisit)
+	}
+	restore()
+	return true
+}
+
+// hold saves what the walker knows of a name, and returns what puts it back.
+func (w *jvmWalk) hold(name string) func() {
+	kind, hadKind := w.kinds[name]
+	local, class, rows, hadRows := w.locals[name], w.vars[name], w.rows[name], w.rows[name] != nil
+	return func() {
+		w.locals[name], w.vars[name] = local, class
+		if !local {
+			delete(w.locals, name)
+		}
+		if class == "" {
+			delete(w.vars, name)
+		}
+		if hadKind {
+			w.kinds[name] = kind
+		} else {
+			delete(w.kinds, name)
+		}
+		if hadRows {
+			w.rows[name] = rows
+		} else {
+			delete(w.rows, name)
+		}
+	}
+}
+
+// ktScopeReceiver is the receiver of the call of use, let or also that a lambda is given to, or nil.
+func ktScopeReceiver(f *file, lambda *node) *node {
+	p := lambda.Parent()
+	if p != nil && p.Kind() == "annotated_lambda" {
+		p = p.Parent()
+	}
+	if p == nil || p.Kind() != "call_expression" {
+		return nil
+	}
+	callee := p.NamedChild(0)
+	if callee.Kind() != "navigation_expression" || callee.NamedChildCount() != 2 || !ktScopeTakers[f.text(callee.NamedChild(1))] {
+		return nil
+	}
+	return callee.NamedChild(0)
+}
+
+// ktLambdaParam is the name a lambda calls its one parameter: the one it declares, or it.
+func ktLambdaParam(f *file, lambda *node) string {
+	for _, c := range named(lambda) {
+		if c.Kind() == "lambda_parameters" && c.NamedChildCount() == 1 && c.NamedChild(0).Kind() == "variable_declaration" {
+			return f.text(c.NamedChild(0).NamedChild(0))
+		}
+	}
+	return "it"
+}
+
+// ktLambdaResult is what the call of use or let returns: what the last statement of its lambda is,
+// with the lambda's parameter bound to what the receiver is.
+func (w *jvmWalk) ktLambdaResult(call *node) (vkind, bool) {
+	f := w.jf.f
+	var lambda *node
+	for _, c := range named(call) {
+		if c.Kind() == "annotated_lambda" && c.NamedChildCount() > 0 {
+			lambda = c.NamedChild(c.NamedChildCount() - 1)
+		}
+	}
+	callee := call.NamedChild(0)
+	if lambda == nil || lambda.Kind() != "lambda_literal" || callee.Kind() != "navigation_expression" || callee.NamedChildCount() != 2 {
+		return vkind{}, false
+	}
+	// A receiver of unknown kind is left to the caller too, which reads a member of it as unknown.
+	recv := w.ktKindOf(callee.NamedChild(0))
+	if name := f.text(callee.NamedChild(1)); (name != "use" && name != "let") || !recv.known() {
+		return vkind{}, false
+	}
+	var last *node
+	for _, c := range named(lambda) {
+		if c.Kind() != "lambda_parameters" && !strings.Contains(c.Kind(), "comment") {
+			last = c
+		}
+	}
+	param := ktLambdaParam(f, lambda)
+	restore := w.hold(param)
+	w.bindLocal(param, recv)
+	k := w.ktKindOf(last)
+	restore()
+	return k, true
 }

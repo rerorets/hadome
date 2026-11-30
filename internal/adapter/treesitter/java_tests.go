@@ -51,6 +51,9 @@ type jvmFile struct {
 	topHelpers map[string]jvmDecl
 	// others are the files of topHelpers, read as their own files bind names.
 	others map[*file]*jvmFile
+	// aliases are the fields and top-level values whose initializer refers to methods of the
+	// product (see noteAlias).
+	aliases map[string][]string
 }
 
 // bindClasses binds the classes of the file's own package and of what it imports.
@@ -62,6 +65,7 @@ func (jf *jvmFile) bindClasses(imports func(visit func(name string, wildcard boo
 		if jf.t.isMock(name) && !jvmRealImports[name] {
 			jf.mocks = append(jf.mocks, n)
 		}
+		jf.noteBrowser(name)
 		for prefix, calls := range jvmDrivers {
 			if strings.HasPrefix(name, prefix) {
 				if jf.drivers == nil {
@@ -198,6 +202,7 @@ func (jf *jvmFile) javaTest(name string, m *node, anns map[string]*node, classSk
 		t.skip(annotationReason(jf.f, skip), skip)
 	}
 	w := jf.startTest(t, scope, func(w *jvmWalk, n *node) { w.walk(n, javaLoops, w.javaVisit) })
+	w.sources(m, anns, testParams(jf.f, m), func(body *node) { w.walk(body, javaLoops, w.javaVisit) })
 	w.walk(m.ChildByFieldName("body"), javaLoops, w.javaVisit)
 	return t.done()
 }
@@ -216,6 +221,9 @@ type jvmWalk struct {
 	// kinds are what the locals hold (see javaKindOf, ktKindOf): a method of one that holds an
 	// outside value is not the product's.
 	kinds map[string]vkind
+	// rows are the names bound to methods of the product by the rows of a parameterized test's
+	// source or a loop over references to them (see rowsOf).
+	rows map[string][]string
 }
 
 func (w *jvmWalk) walk(body *node, loops map[string]bool, visit func(*node, string) bool) {
@@ -230,8 +238,15 @@ func (w *jvmWalk) invoke(n *node, obj, name string, args []*node, follow func(*n
 	if obj != "" {
 		key = obj + "." + name
 	}
-	if w.jf.drivers[name] {
+	if w.jf.drivers[name] || w.jf.drivers[obj] { // given(), Playwright.create()
 		w.t.test.Drives = true
+	}
+	if rows, ok := w.rowsOf(obj, name); ok {
+		w.callRows(rows, args)
+		return
+	}
+	if startsProcess(obj, name) {
+		w.process(args)
 	}
 	if !w.t.assertion(key, w.jf.t.asserts, w.jf.assertPrefixes...) && w.validation(obj, name) {
 		w.t.test.Asserts++
@@ -244,27 +259,45 @@ func (w *jvmWalk) invoke(n *node, obj, name string, args []*node, follow func(*n
 		w.t.hazard(facts.HazardAlwaysTrue, n)
 		return
 	}
-	target, recv := "", w.receiverKind(n)
-	switch {
-	case obj == "":
-		target = w.unqualified(name, follow)
-	case w.vars[obj] != "":
-		target = w.vars[obj] + "." + name
-	case w.jf.names[obj] != "":
-		target = w.namedMember(obj, name)
-	case w.locals[obj]:
-		if !w.kinds[obj].outside {
-			w.t.test.Unresolved++
-		}
-	case recv.repo != "":
-		target = recv.repo + "." + name
-	case recv.outside:
-	default:
-		target = w.member(obj, name)
-	}
+	target := w.target(n, obj, name, follow)
 	if target != "" {
 		w.t.call(target, scopeArg(w.jf.j.scopes, target, args))
 	}
+}
+
+// target names what obj.name() calls: a method of the product, or a top-level product function
+// called as an extension. A method of a local value whose kind is unknown is unresolved, and "" is
+// a call of nothing hadome reads.
+func (w *jvmWalk) target(n *node, obj, name string, follow func(*node)) string {
+	recv := w.receiverKind(n)
+	switch {
+	case obj == "":
+		return w.unqualified(name, follow)
+	case w.vars[obj] != "":
+		return w.vars[obj] + "." + name
+	case w.jf.names[obj] != "":
+		return w.namedMember(obj, name)
+	case w.locals[obj]:
+		target := w.jf.extension(name)
+		if target == "" && !w.kinds[obj].outside {
+			w.t.test.Unresolved++
+		}
+		return target
+	case recv.repo != "":
+		return recv.repo + "." + name
+	case recv.outside:
+		return w.jf.extension(name)
+	}
+	if target := w.member(obj, name); target != "" {
+		return target
+	}
+	return w.jf.extension(name)
+}
+
+// startsProcess reports whether a call starts a program: new ProcessBuilder(…), or
+// Runtime.getRuntime().exec(…).
+func startsProcess(obj, name string) bool {
+	return (obj == "" && name == "ProcessBuilder") || (name == "exec" && strings.HasSuffix(strings.Join(strings.Fields(obj), ""), "Runtime.getRuntime()"))
 }
 
 // namedMember names what obj.name() calls when obj is a name the file binds: a method of the class
@@ -324,6 +357,12 @@ func (w *jvmWalk) javaVisit(n *node, kind string) bool {
 		}
 	case "object_creation_expression":
 		typ := f.field(n, "type")
+		if w.jf.drivers[typ] {
+			w.t.test.Drives = true // new ChromeDriver()
+		}
+		if typ == "ProcessBuilder" {
+			w.process(arguments(n.ChildByFieldName("arguments")))
+		}
 		if cat, ok := w.jf.t.calls["new "+typ]; ok {
 			w.t.hazard(cat, n)
 		} else if class, ok := w.jf.names[typ]; ok {

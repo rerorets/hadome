@@ -5,6 +5,8 @@
 
 package treesitter
 
+import "github.com/rerorets/hadome/internal/facts"
+
 // The testing tools a TypeScript test calls that hadome reads: skips from inside a test, fake
 // timers, and the matchers after expect.
 
@@ -87,4 +89,29 @@ func tsDiscarded(call *node) bool {
 		}
 	}
 	return false
+}
+
+// tool records a call of the testing tools: an assertion, an HTTP test client, a skip, fake
+// timers, starting a program, loading a module for what it does, or a hazard. It reports whether
+// the call is done with. A call that starts a program can also be a hazard the configuration names
+// (execSync), and then counts as both.
+func (w *tsWalk) tool(n, fn *node, callee string, args []*node) bool {
+	if (callee != "expect" && callee != "expect.soft") || w.matched(n) {
+		w.t.assertion(callee, w.tf.t.asserts)
+	}
+	if w.tf.drivers[callee] || w.appRequest(fn, args) {
+		w.t.test.Drives = true
+	}
+	if w.skips(n, callee, args) || w.timers(callee) {
+		return true
+	}
+	w.process(callee, args)
+	if unit := w.tf.dynamicImport(n); unit != "" && tsDiscarded(n) {
+		w.t.call(w.tf.unitOf(unit), nil) // await import('./setup'): the module runs for what it does when loaded
+	}
+	cat, ok := w.tf.t.calls[callee]
+	if ok && (!w.fake || (cat != facts.HazardClock && cat != facts.HazardSleep)) {
+		w.t.hazard(cat, n)
+	}
+	return ok
 }

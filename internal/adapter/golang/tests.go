@@ -11,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/rerorets/hadome/internal/facts"
 )
@@ -93,6 +94,9 @@ type walker struct {
 	sinkKeys    map[textKey]bool
 	pendingStrs map[string][]textKey
 	noTexts     bool // no string is recorded
+	// usedVars are the package-level variables of the test package whose initial value the walk
+	// has read (useTestVar).
+	usedVars map[string]bool
 }
 
 type callCount struct {
@@ -155,6 +159,12 @@ func fileImports(f *ast.File) map[string]string {
 		name := path.Base(p)
 		if strings.HasPrefix(name, "v") && len(name) > 1 && strings.Trim(name[1:], "0123456789") == "" {
 			name = path.Base(path.Dir(p)) // ".../foo/v2" is imported as foo
+		}
+		// The name a package declares is not in its path; like goimports, assume go-x and x-go are
+		// x, and gopkg.in/yaml.v3 is yaml.
+		name = strings.TrimPrefix(name, "go-")
+		if i := strings.IndexFunc(name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }); i > 0 {
+			name = name[:i]
 		}
 		if s.Name != nil {
 			name = s.Name.Name
@@ -236,6 +246,7 @@ func (w *walker) visit(n ast.Node) bool {
 			w.readSelector(n)
 		}
 	case *ast.Ident:
+		w.useTestVar(n)
 		w.readIdent(n)
 	}
 	return true

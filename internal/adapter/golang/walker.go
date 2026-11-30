@@ -28,5 +28,6 @@ func newWalker(rd reading, pf parsedFile, helpers map[string]helper) *walker {
 		walking: map[string]bool{}, curPath: pf.path,
 		callees: map[ast.Expr]bool{}, fields: map[*ast.Ident]bool{}, file: pf.file,
 		texts: map[textKey]*textCount{}, sinkKeys: map[textKey]bool{}, noTexts: rd.noTexts,
+		usedVars: map[string]bool{},
 	}
 }

@@ -32,8 +32,11 @@ type tsProject struct {
 	fsys    fs.FS
 	exists  map[string]bool      // the TypeScript and JavaScript files
 	configs map[string]*tsConfig // directory -> the config of its nearest tsconfig.json, nil for none
-	// packages are the repository's package.json names, longest first, and their directories.
+	// packages are the repository's package.json names, longest first, and their directories. Names
+	// of one length keep the path order of their directories, so of a name given twice the first wins.
 	packages []tsPackage
+	// pkgDirs are the directories that hold a package.json, named or not.
+	pkgDirs map[string]bool
 }
 
 type tsPackage struct {
@@ -51,12 +54,15 @@ type tsConfig struct {
 }
 
 func newTSProject(fsys fs.FS, files []*file) *tsProject {
-	p := &tsProject{fsys: fsys, exists: map[string]bool{}, configs: map[string]*tsConfig{}}
-	dirs := map[string]bool{}
+	p := &tsProject{fsys: fsys, exists: map[string]bool{}, configs: map[string]*tsConfig{}, pkgDirs: map[string]bool{}}
+	dirs := map[string]struct{}{}
 	for _, f := range files {
 		p.exists[f.path] = true
-		for d := path.Dir(f.path); !dirs[d]; d = path.Dir(d) {
-			dirs[d] = true
+		for d := path.Dir(f.path); ; d = path.Dir(d) {
+			if _, seen := dirs[d]; seen {
+				break
+			}
+			dirs[d] = struct{}{}
 			if d == "." {
 				break
 			}
@@ -67,13 +73,14 @@ func newTSProject(fsys fs.FS, files []*file) *tsProject {
 		sorted = append(sorted, d)
 	}
 	sort.Strings(sorted)
-	seen := map[string]bool{}
 	for _, d := range sorted {
 		if strings.Contains("/"+d+"/", "/node_modules/") {
 			continue
 		}
-		if pkg, ok := p.readPackage(d); ok && !seen[pkg.name] {
-			seen[pkg.name] = true
+		if st, err := fs.Stat(fsys, path.Join(d, "package.json")); err == nil && !st.IsDir() {
+			p.pkgDirs[d] = true
+		}
+		if pkg, ok := p.readPackage(d); ok {
 			p.packages = append(p.packages, pkg)
 		}
 	}

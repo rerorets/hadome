@@ -98,7 +98,7 @@ func (jf *jvmFile) startTest(t *testFacts, scope jvmScope, walk func(*jvmWalk, *
 		t.hazardIn(mk.jf.f, facts.HazardMock, mk.n)
 	}
 	w := &jvmWalk{jf: jf, t: t, vars: copyMap(scope.fields), locals: map[string]bool{}, walking: map[string]bool{},
-		inherited: scope.inherited, values: scope.values}
+		inherited: scope.inherited, values: scope.values, rows: map[string][]string{}}
 	// The setup runs before each test of the class, so reading the clock or sleeping there makes
 	// every one of them depend on time. Only those hazards are its test's: what the setup calls or
 	// checks is not what the test guards.
@@ -106,7 +106,7 @@ func (jf *jvmFile) startTest(t *testFacts, scope jvmScope, walk func(*jvmWalk, *
 		hazards, ok := scope.setupHazards[s.n.Id()]
 		if !ok {
 			sw := &jvmWalk{jf: s.jf, t: newTest(s.jf.f, "", s.n), vars: copyMap(scope.fields), locals: map[string]bool{},
-				walking: map[string]bool{}, inherited: scope.inherited}
+				walking: map[string]bool{}, inherited: scope.inherited, rows: map[string][]string{}}
 			walk(sw, s.n)
 			for _, h := range sw.t.test.Hazards {
 				if h.Category == facts.HazardClock || h.Category == facts.HazardSleep {
@@ -222,6 +222,9 @@ var jvmDrivers = map[string][]string{
 	"io.restassured":                               {"given"},
 	"org.springframework.test.web.servlet":         {"perform"},
 	"org.springframework.test.web.reactive.server": {"exchange"},
+	"org.springframework.boot.test.web.client": {"getForObject", "getForEntity", "postForObject", "postForEntity",
+		"exchange", "put", "delete", "patchForObject", "headForHeaders", "optionsForAllow"},
+	"io.ktor.server.testing": {"testApplication"},
 }
 
 // noteValueField records a field of a test class whose initializer names something of the product,

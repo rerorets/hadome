@@ -21,7 +21,7 @@ var (
 	// among them (pyCopies) hold what their argument holds.
 	pyBuiltinFunctions = set("str", "int", "float", "bool", "bytes", "repr", "len", "abs", "round", "sum", "min",
 		"max", "any", "all", "range", "enumerate", "zip", "map", "filter", "dict", "format", "hash", "ord", "chr",
-		"isinstance", "hex", "bin", "oct", "divmod", "pow")
+		"isinstance", "hex", "bin", "oct", "divmod", "pow", "open")
 	pyCopies = set("list", "tuple", "set", "frozenset", "sorted", "reversed", "iter")
 	// pyLiteralKinds are the expressions that build an outside value whatever they hold.
 	pyLiteralKinds = set("list", "dictionary", "set", "tuple", "string", "concatenated_string", "integer", "float",

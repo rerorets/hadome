@@ -228,6 +228,12 @@ mod tests {
     fn configured() { must_equal!(add(1, 2), 3); }
 
     #[test]
+    fn configured_function() { must_equal(add(1, 2), 3); }
+
+    #[test]
+    fn named_function() { assert_that(add(1, 2) == 3); }
+
+    #[test]
     fn explicit_panic() {
         if add(1, 2) != 3 {
             panic!("want 3");
@@ -236,9 +242,11 @@ mod tests {
 }
 `)), `
 tests::configured asserts=1 unknown=false
+tests::configured_function asserts=1 unknown=false
 tests::explicit_panic asserts=1 unknown=false
 tests::helper asserts=1 unknown=false
 tests::macro_eq asserts=1 unknown=false
+tests::named_function asserts=1 unknown=false
 tests::none asserts=0 unknown=false
 tests::panics asserts=1 unknown=false`)
 	})

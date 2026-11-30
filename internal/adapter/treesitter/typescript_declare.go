@@ -137,7 +137,11 @@ func (tf *tsFile) tabled(sc tsScope, d tsDecl) tsScope {
 	if d.table == nil {
 		return sc
 	}
-	sc = sc.with(d.table)
+	if arr := tf.tableArray(d.table); arr != nil {
+		sc = sc.with(arr) // walked as part of the test, so the calls in its functions are the test's
+	} else {
+		sc = sc.with(d.table)
+	}
 	if d.suite {
 		sc = sc.bind(tf.rowBindings(d.table, tsParams(d.fn)))
 	}

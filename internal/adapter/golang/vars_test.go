@@ -17,7 +17,8 @@ import (
 // viewpoint: behaviour
 // target: golang.Adapter.Analyze
 // A test reaches the code through the package-level variables of its file, built by or declared as
-// a repository type. A local of the same name hides one.
+// a repository type, and runs what the initial value of one it uses calls. A local of the same name
+// hides one.
 func TestGoTestsReachTheCodeThroughPackageVariables(t *testing.T) {
 	tree := fstest.MapFS{
 		"go.mod": {Data: []byte("module example.com/app\n")},
@@ -86,7 +87,7 @@ func TestPlain(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := strings.Join([]string{
-		"TestBuilt calls=[example.com/app/store.Store.Add×1] unresolved=0",
+		"TestBuilt calls=[example.com/app/store.New×1 example.com/app/store.Store.Add×1] unresolved=0",
 		"TestDeclared calls=[example.com/app/store.Store.Add×1] unresolved=0",
 		"TestPlain calls=[] unresolved=1",
 		"TestShadowed calls=[] unresolved=1",
