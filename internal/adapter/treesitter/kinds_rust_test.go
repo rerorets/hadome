@@ -80,7 +80,8 @@ fn load<T>() -> T { unimplemented!() }
 // What a local's value makes it, as in TypeScript: a reference to a value is that value, literals,
 // vec!, format! and an operation on outside values are outside, a comparison is a bool whatever it
 // compares, an arithmetic operation on values of unknown kind may be a trait of their type, and an
-// iterator over a container takes out its elements as they are.
+// iterator over a container takes out its elements as they are. A name bound by ref is the value
+// it binds, and a let that declares a name again drops the type it held.
 func TestRustValuesDecideWhatALocalIs(t *testing.T) {
 	expect(t, kinds(t, "rust",
 		"Cargo.toml", "[package]\nname = \"acme\"\n",
@@ -115,13 +116,21 @@ fn consumed() { let v: Vec<Store> = load(); for e in v.into_iter() { e.add(1); }
 
 #[test]
 fn constant() { STORE.add(1); }
+
+#[test]
+fn by_ref() { let ref s = Store; s.add(1); }
+
+#[test]
+fn shadowed() { let s = Store; let s = 1; s.add(1); }
 `), `added calls=[] unresolved=1 reads=0
 borrowed calls=[src.Store.add] unresolved=0 reads=1
+by_ref calls=[src.Store.add] unresolved=0 reads=1
 compared calls=[] unresolved=0 reads=0
 constant calls=[src.Store.add] unresolved=0 reads=0
 consumed calls=[src.Store.add] unresolved=0 reads=0
 formatted calls=[] unresolved=0 reads=0
 iterated calls=[src.Store.add] unresolved=0 reads=0
+shadowed calls=[] unresolved=0 reads=1
 sum calls=[] unresolved=0 reads=0
 vector calls=[] unresolved=0 reads=0`)
 }
