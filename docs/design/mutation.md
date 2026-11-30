@@ -129,6 +129,8 @@ classDiagram
 - `Mutate.Trees` is the working directory the versions' trees are copied into (see "The working directory" below). The `hadome mutate` command works it out with `TreesFor` and passes it; tests pass a temporary directory
 - `Mutate.Temp` and `Mutate.GoCache` are the temporary directory and the build cache the test commands are given (see "Temporary files" and "The Go build cache" below). The `hadome mutate` command works them out with `TempFor` and `GoCacheFor` and passes them. Empty, the test commands get hadome's own. Tests leave them empty or pass a temporary directory
 - `Runner` lives in this package. It copies the version's tree into the working directory, applies a mutant, runs the test command and restores the file. Like the gates (`internal/gate`), starting processes happens outside the engine
+- How the stages' commands are made lives in one place. Every stage's command is made by "narrowing a set of tests by name or by package into a command". Stage 2's two commands go through the same making too, and differ only in the set of tests given (the reaching tests in the broken function's package, and all the reaching tests). The rule that the same command never runs twice is kept in that one place as well, so when the second command is the same as the first they become one without anything else
+- The mark of the run before breaking is decided by one table that looks up how the mark is written from the language. The only differences between languages are that table's entries (Go's `init`, a `#` comment, a `//` comment). Adding and removing marks go through the same steps for every language. The comment marks share one way of writing that differs only in the leading characters
 - The report's shape, exception markers and exit codes are the engine's, used as they are. After trying the mutants, `Mutate` hands the results to `engine.Check` as one rule (`mutation/survived`) that returns them per version. The rules of "How to compare" below are exactly the engine's comparison of findings
 - `hadome check` does not know `mutation/survived`, so it would report that rule's exception markers as naming an unknown rule or as unused. `engine.Engine.Elsewhere` names the rules another command reports: `check` leaves `mutation/survived` to `mutate`, and `mutate` leaves every other rule to `check`. Markers of those rules are left alone
 
@@ -224,7 +226,7 @@ For example, `store/store.go`, which does not depend on cgo, is compiled both by
 
 - **Why the next command is tried too.** Different builds compile different tests. For example, a test file with `//go:build !cgo` does not run under `test`. Deciding with the first command alone would report as a survivor a mutant that another build's tests catch
 - **Time.** Most mutants are caught by the first command. Only the survivors are tried with the next one
-- **The stages are made per command.** Stages 1 to 3 are made from the command in use (see "Narrowing the tests run" above). Stage 2's command is one per pair of test command and unit
+- **The stages are made per command.** Stages 1 to 3 are made from the command in use (see "Narrowing the tests run" above). Stage 2's commands are at most two per pair of test command and unit
 - **One run before breaking.** A `builds` command, like `test`, runs once before anything is broken (see "Configuration" below), the first time a mutant is tried with it. When its stage 3 fails before breaking, there is no result and the exit code is `2`
 - **The same in base.** A mutant tried again in base uses the commands in the same order. Whether a command compiles the file is decided from base's file. A mutant that no command compiles in base is treated as absent from base (step 3 of "How to compare" below)
 - The progress line of a mutant tried with a `builds` command names that command
@@ -290,12 +292,12 @@ For each mutant, the stages below run from the narrowest. When the tests fail in
 | Stage | Tests run | With `{packages}` | Without `{packages}`, with `{tests}` |
 |---|---|---|---|
 | 1 | The tests that call the broken function | in their packages, with the names | — |
-| 2 | The tests that reach the broken function (see "The callers' stage" below) | their packages, whole, not narrowed by name | every package, with the names |
+| 2 | The tests that reach the broken function (see "The callers' stage" below) | first the broken function's package, then, if it passes, all the reaching tests' packages, whole, not narrowed by name | every package, with the names |
 | 3 | All the tests | every package, not narrowed by name | not narrowed by name |
 
 - A stage that uses a placeholder the configuration does not have is the same command as the stage before. The same command runs only once. For example, with only `{tests}`, stages 2 and 3 run; with neither, only stage 3 runs
 - A mutant with no test found calling the broken function skips stage 1. When no test is found reaching it either, only stage 3 runs
-- When the tests stage 2 runs are all the tests, stage 2 does not run. For example, when the packages of the tests that reach the function are every package that has tests
+- When the tests stage 2's second command (all the reaching tests' packages) runs are all the tests, that command does not run. For example, when the packages of the tests that reach the function are every package that has tests. The first command (the broken function's package) runs when it is narrower
 - Every stage's command also runs once before anything is broken (see "One run before breaking" below). A stage whose command fails then is not used to judge the mutant, which goes to the next stage: whether it failed because of the break or would fail anyway cannot be told
 
 Stacking the stages gives the same verdict as stage 3 alone.
@@ -331,7 +333,9 @@ The unit is the one the dependency rules use (`facts.File.Unit`): a package in G
    - have a `Calls` entry that calls a function of a reaching unit, or
    - are in a file of a reaching unit
 4. Stage 2's command is made from the reaching tests
-   - With `{packages}`, when every reaching test is put into a package by the same rules as stage 1: their packages go into `{packages}` and `{tests}` is taken out
+   - With `{packages}`, when every reaching test is put into a package by the same rules as stage 1: two commands are made and run in this order. Both take `{tests}` out
+     1. A command with only the broken function's package in `{packages}`. Made only when that package holds a reaching test
+     2. A command with all the reaching tests' packages in `{packages}`. Not made when it is the same as 1
    - Otherwise, with `{tests}`: the reaching tests' names go into `{tests}`, and `{packages}` is every package
    - Otherwise stage 2 is the same command as all the tests, and does not run
 
@@ -341,15 +345,18 @@ flowchart TB
   U --> R["reaching units<br/>imports followed backwards to the end<br/>store, api, worker/queue"]
   R --> T["reaching tests<br/>call a function of a reaching unit,<br/>or are in a reaching unit"]
   T --> P{"{packages}, and every test<br/>is put into a package"}
-  P -->|yes| S2a["stage 2: those packages, whole<br/>go test ./store ./api ./worker/queue"]
+  P -->|yes| S2o["stage 2, first: the broken function's package, whole<br/>go test ./store"]
+  S2o -->|passed| S2a["stage 2, second: the reaching tests' packages, whole<br/>go test ./store ./api ./worker/queue"]
   P -->|no| N{"{tests}"}
   N -->|yes| S2b["stage 2: the reaching tests by name<br/>in every package"]
   N -->|no| S3["stage 2 does not run"]
 ```
 
+- **Why the broken function's package runs first.** Most mutants are caught by the tests in the broken function's own package. Running all the reaching tests' packages at once means waiting for the other packages' tests to end, even when those tests fail within seconds. For example, hadome measured 64 mutants of its own adapter functions. The reaching tests were in 11 packages, and a run took about 30 seconds to fail. With the broken function's package alone, it failed in 3 to 5 seconds. In exchange, a mutant that survives runs the tests of the broken function's package once more
+
 - **Why follow to the end.** Stopping at some depth of imports would send mutants of deep functions down to stage 3. There are far fewer units than functions, so following to the end costs little
 - **Why follow units.** Every language's adapter turns the product code's imports into facts of the same shape. Facts of calls between functions are not uniform across languages
-- **One per unit.** The reaching units depend only on the broken function's unit. Mutants of functions in the same unit use the same stage 2 command, so stage 2's runs before breaking are as many as the units broken
+- **At most two per unit.** The reaching units depend only on the broken function's unit. Mutants of functions in the same unit use the same stage 2 commands, so stage 2's runs before breaking are at most twice as many as the units broken
 - **Base too.** Stage 2 of a mutant tried again on base is worked out from base's facts
 
 #### Packages
@@ -453,12 +460,29 @@ mutation:
 - **One run before breaking.** Each stage's command runs once before anything is broken: per version (head and base), the first time the command is needed, and the result is kept for the rest of the run
   - Stage 3 (all the tests) runs before any mutant is tried. If it fails, nothing is broken and the exit code is `2`: with tests that already fail, whether a mutant was caught cannot be told
   - When the command of stage 1 or 2 fails, that stage is not used and the mutant goes to the next stage (see "Narrowing the tests run" above). A progress line names the command and says the stage was skipped
-  - Stage 2's command is one per pair of test command and unit of the broken function. Its run before breaking is once per pair too
-- **The comment added in the run before breaking.** In the run before breaking, a one-line comment is added at the end of every file that holds a mutant, and removed afterwards
-  - The comment holds a mark used for that run only. For example: `// hadome mutate baseline 9c1e04d2-3`
-  - The language decides how the comment is written: `#` in Python, `//` in the other languages
-  - Why: build caches and test result caches are looked up by file contents. With the same contents as before, only the run before breaking hits the cache and is measured short. The limit then becomes too short, and a timeout wrongly catches a mutant. With the comment, the cache misses in the same files where a mutant makes it miss
-- **The time limit.** Per command, three times that command's run before breaking, plus one second. For example, stage 1's limit comes from stage 1's command, stage 2's from that unit's stage 2 command, and stage 3's from all the tests. When `timeout` is written, every stage uses it
+  - Stage 2's commands are at most two per pair of test command and unit of the broken function (the broken function's package, and all the reaching tests' packages). Each command's run before breaking is once
+- **The mark added in the run before breaking.** In the run before breaking, a mark holding an identifier used for that run only is added at the end of every file that holds a mutant, and removed afterwards
+  - The language decides how the mark is written
+
+    | Language | Mark |
+    |---|---|
+    | Go | A package variable, and an `init` function that assigns the identifier to it |
+    | Python | A `#` comment. For example: `# hadome mutate baseline 9c1e04d2-3` |
+    | Other languages | A `//` comment. For example: `// hadome mutate baseline 9c1e04d2-3` |
+
+    The following is the Go mark of the second file marked in the same run. The variable's name holds the identifier and the file's number, so that marks in two files of the same package do not clash.
+
+    ```go
+    var hadomeMutateBaseline_9c1e04d2_3_2 string
+
+    func init() { hadomeMutateBaseline_9c1e04d2_3_2 = "9c1e04d2-3" }
+    ```
+
+  - Why: build caches and test result caches are looked up by file contents. With the same contents as before, only the run before breaking hits the cache and is measured short. The limit then becomes too short, and a timeout wrongly catches a mutant. With the mark, the cache misses in the same places where a mutant makes it miss
+  - Why Go's mark is not a comment: Go's test result cache is looked up by the contents of the built test program, not by the source. A comment disappears in compiling and an unused declaration in linking, so the test program does not change. The tests of other packages that depend on the broken function's package keep hitting the cache. A mutant, on the other hand, makes every one of those tests run again
+    - For example, hadome measured itself: in a stage 2 running 11 packages, with a comment as the mark 9 packages hit the cache, and the run before breaking took 8 seconds. The limit became 25 seconds, and the run with the mutant took 30 seconds and timed out. Running the run before breaking again to confirm the limit hit the cache too, so hadome took the limit as confirmed, and 30 of 64 mutants were caught by timeouts. A mutant that every test passes is caught the same way
+    - An assignment in `init` does not disappear in linking. The test result cache therefore misses in the same packages where a mutant makes it miss. The mark's `init` only puts a string into a variable and does not change what the package does
+- **The time limit.** Per command, three times that command's run before breaking, plus one second. For example, stage 1's limit comes from stage 1's command, stage 2's from each of stage 2's commands, and stage 3's from all the tests. When `timeout` is written, every stage uses it
 - **A timeout** against a confirmed limit counts as caught: a mutant that made the tests stop finishing did not let them pass
 - **Confirming the limit.** The limit comes from the run before breaking, so when the machine gets loaded, tests with nothing broken go past it too. Counting that as caught would miss mutants that survived. So when a run with a mutant goes past its limit:
   1. The command's run before breaking runs again, and the limit is worked out again from its time
@@ -570,7 +594,7 @@ So hadome gives the test commands a build cache of their own, and removes it whe
 6. A mutant that survived only a narrowed run is never reported. Only one that also survives all the tests of every command that compiles its file is
 7. Stacking the stages gives the same verdict as stage 3 (all the tests) of each command that compiles the file alone. The tests stages 1 and 2 run are all part of all the tests
 8. The tests stage 2 runs are decided from the version's facts alone. No command is started to find the callers
-9. Stage 2's command is one per pair of test command (`test` or an element of `builds`) and unit of the broken function
+9. Stage 2's commands are at most two per pair of test command (`test` or an element of `builds`) and unit of the broken function. When there are two, the command for the broken function's package runs first
 10. A command that fails before anything is broken never catches a mutant
 11. Before the tests run, the copy always holds exactly the version
 12. Two `hadome mutate` runs never run tests on the same repository at once
@@ -586,6 +610,7 @@ So hadome gives the test commands a build cache of their own, and removes it whe
 19. With `{module}`, stage 3 runs the tests in every module holding a `_test.go` file
 20. After a run of the test command, the temporary directory hadome gave it is empty, whether the run ended at the time limit, by an interrupt or by the command exiting. After an interrupt on Windows, though, it is emptied before the next run. When it could not be emptied, hadome says so
 21. Once `hadome mutate` has ended, the build cache it gave the test commands is gone, whether it gave a result or stopped with exit code `2`. After an interrupt, though, it is removed at the start of the next run. When it could not be removed, hadome says so
+22. The mark of the run before breaking makes the caches miss where a mutant makes them miss. In Go, the test results of the packages that depend on the broken function's package are not taken from the cache either
 
 ## Deliberately left out
 
@@ -593,7 +618,8 @@ So hadome gives the test commands a build cache of their own, and removes it whe
 - Caching results. A different pair of versions gives different results, so results can rarely be reused
 - A mode that breaks the whole repository. Its time would depend on the repository's size, not the change's
 - Reusing each language's builds (why existing tools are fast). Making six languages behave the same comes first
-- Putting the mutants together and building once. For example, Go mutants put behind a switch in an environment variable, with the tests run once per value of the switch. `go test` links the test program again whenever the test result is not cached, so only the compile of the broken packages is saved. Trying again one at a time what survived in the shared tree can cost more than that
+- Putting the mutants together and building once. For example, Go mutants put behind a switch in an environment variable, with the tests run once per value of the switch. `go test` links the test program again whenever the test result is not cached, so only the compile of the broken packages is saved. Trying again one at a time what survived in the shared tree can cost more than that. When hadome measured itself, compiling the broken package was about a tenth of a run whose tests failed, and running the tests about seven tenths
+- Stopping a command at the first failing test. Whether a test failed can only be told by reading output that differs by runner. For example: `--- FAIL` of `go test`, `FAILED` of pytest. Instead, stage 2 runs the broken function's package first. Many mutants are caught by that short command
 - Running the tests with instrumentation to measure which lines each test passes through (how PIT and Stryker narrow). It needs to get inside each language's test runner, which goes against not calling outside tools. `Test.Calls`, read without running code, narrows instead
 - Finding the reaching tests by calls between functions. Calls from product functions to product functions are not facts of the same shape in every language. The reaching tests are found by following units' imports backwards
 - Following the imports of test files. Test files' imports are not in the facts. What a test reaches is found from its `Calls` and from the unit of its file

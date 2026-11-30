@@ -87,3 +87,14 @@ func (r *reach) of(fn string) []facts.Test {
 	r.byUnit[unit] = out
 	return out
 }
+
+// own returns those of the tests that reach the function that are in its unit, in the same order.
+func (r *reach) own(fn string) []facts.Test {
+	var out []facts.Test
+	for _, t := range r.of(fn) {
+		if r.fileUnit[t.Path] == r.unitOf[fn] {
+			out = append(out, t)
+		}
+	}
+	return out
+}

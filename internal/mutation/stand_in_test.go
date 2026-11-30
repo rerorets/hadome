@@ -224,10 +224,10 @@ func (l *lines) Write(p []byte) (int, error) {
 	}
 }
 
-// WithoutBaselineMark is a file's contents without the comment a run before breaking adds at its end.
+// WithoutBaselineMark is a file's contents without the mark a run before breaking adds at its end.
 func WithoutBaselineMark(s string) string {
-	for _, c := range []string{"//", "#"} {
-		if i := strings.LastIndex(s, "\n"+c+" hadome mutate baseline "); i >= 0 {
+	for _, start := range []string{"var hadomeMutateBaseline_", "// hadome mutate baseline ", "# hadome mutate baseline "} {
+		if i := strings.LastIndex(s, "\n"+start); i >= 0 {
 			return s[:i+1]
 		}
 	}

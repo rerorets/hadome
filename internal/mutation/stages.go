@@ -16,14 +16,18 @@ import (
 type picked struct {
 	calling  []facts.Test // the tests that call the broken function
 	reaching []facts.Test // the tests that reach it (see reach)
+	own      []facts.Test // those of reaching in the broken function's unit (see reach.own)
 	all      []facts.Test // every test of the version, skipped ones included: what stage 3 runs
 }
 
 // stages are the commands that judge a mutant, narrowest first and without repeats (docs/design/
 // mutation.md, "Narrowing the tests run"):
 //  1. the tests that call the broken function, in their packages
-//  2. the tests that reach it: their packages whole, or by name in every package when they cannot
-//     be narrowed by package; left out when that is all the tests
+//  2. the tests that reach it. When every one of them is in a package: first those in the broken
+//     function's package, then all of them, their packages whole, each left out when it is every
+//     test; most mutants are caught by their own package's tests, which end long before every
+//     reaching package's. Otherwise, the reaching tests by name in every package, left out when
+//     that is all the tests
 //  3. every test
 //
 // Each of stages 1 and 2 runs a part of the tests stage 3 runs, so they catch only what stage 3
@@ -43,19 +47,17 @@ func stages(test []string, sep string, p picked) [][]string {
 			add(fill(test, sep, names(p.calling), pkgs))
 		}
 	}
-	if len(p.reaching) > 0 {
-		pkgs := []string(nil)
-		if hasPackages(test) {
-			pkgs = goPackages(test, p.reaching)
-		}
-		switch {
-		case len(pkgs) > 0:
-			if !slices.Equal(pkgs, goPackages(test, p.all)) {
+	switch {
+	case len(p.reaching) == 0:
+	case hasPackages(test) && len(goPackages(test, p.reaching)) > 0:
+		every := goPackages(test, p.all)
+		for _, tests := range [][]facts.Test{p.own, p.reaching} {
+			if pkgs := goPackages(test, tests); len(pkgs) > 0 && !slices.Equal(pkgs, every) {
 				add(fill(test, sep, nil, pkgs))
 			}
-		case !covers(names(p.reaching), names(p.all)):
-			add(fill(test, sep, names(p.reaching), nil))
 		}
+	case !covers(names(p.reaching), names(p.all)):
+		add(fill(test, sep, names(p.reaching), nil))
 	}
 	add(fill(test, sep, nil, nil))
 	return out

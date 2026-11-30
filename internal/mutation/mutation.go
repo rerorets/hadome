@@ -229,8 +229,8 @@ func (m *Mutate) inBase(bv engine.Version, baseFacts *facts.Analysis, survivors 
 }
 
 // runner copies a version into its directory under Trees, named by its role (head or base), and runs its tests once with nothing
-// broken. The files holding mutants get, in each run before breaking, a comment of their language.
-func (m *Mutate) runner(role string, v engine.Version, marked map[string]string, c config.Mutation, lang string) (*Runner, error) {
+// broken. The files holding mutants get, in each run before breaking, a mark of their language.
+func (m *Mutate) runner(role string, v engine.Version, marked map[string]marker, c config.Mutation, lang string) (*Runner, error) {
 	dir := filepath.Join(m.Trees, role)
 	if err := writeTree(v, dir); err != nil {
 		return nil, err
@@ -255,15 +255,15 @@ func (m *Mutate) runner(role string, v engine.Version, marked map[string]string,
 	return r, nil
 }
 
-// marks gives each file holding a mutant the line comment of its language.
-func marks(a *facts.Analysis, mutants []facts.Mutant) map[string]string {
+// marks gives each file holding a mutant how its language marks it.
+func marks(a *facts.Analysis, mutants []facts.Mutant) map[string]marker {
 	languages := map[string]string{}
 	for _, f := range a.Files {
 		languages[f.Path] = f.Language
 	}
-	out := map[string]string{}
+	out := map[string]marker{}
 	for _, mu := range mutants {
-		out[mu.Path] = lineComment(languages[mu.Path])
+		out[mu.Path] = markerOf(languages[mu.Path])
 	}
 	return out
 }
@@ -292,7 +292,7 @@ func testsCalling(a *facts.Analysis) callers {
 func picker(a *facts.Analysis) func(fn string) picked {
 	calling, r := testsCalling(a), reaching(a)
 	return func(fn string) picked {
-		return picked{calling: calling[fn], reaching: r.of(fn), all: a.Tests}
+		return picked{calling: calling[fn], reaching: r.of(fn), own: r.own(fn), all: a.Tests}
 	}
 }
 
