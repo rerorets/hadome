@@ -149,15 +149,23 @@ func (w *tsWalk) set(name string, b tsBinding) {
 // components of the repository its table holds, by position: describe.each([[append], [remove]])
 // with (fn) => binds fn to both. A row that is not an array is the one argument, and a row that is
 // an object binds the names a destructuring parameter takes by key. A tagged template table binds
-// nothing.
+// nothing. The table is an array written in place or held by a variable (see tableArray); the
+// parameters of any other table hold "", a target hadome cannot identify.
 func (tf *tsFile) rowBindings(table, params *node) map[string][]string {
-	args := arguments(table)
-	if table == nil || table.Kind() != "arguments" || len(args) != 1 || args[0].Kind() != "array" {
-		return nil
-	}
 	list := tsParamList(tf.f, params)
 	out := map[string][]string{}
-	for _, row := range arguments(args[0]) {
+	arr := tf.tableArray(table)
+	if arr == nil {
+		if table != nil && table.Kind() == "arguments" && len(arguments(table)) == 1 {
+			for _, p := range list {
+				if p.name != "" {
+					out[p.name] = []string{""} // a table hadome cannot read: what it holds is unknown
+				}
+			}
+		}
+		return out
+	}
+	for _, row := range arguments(arr) {
 		cells := []*node{row}
 		if row.Kind() == "array" {
 			cells = arguments(row)

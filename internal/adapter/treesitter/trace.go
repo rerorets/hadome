@@ -6,7 +6,6 @@
 package treesitter
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/rerorets/hadome/internal/facts"
@@ -19,18 +18,6 @@ import (
 // tracer is a reader that also fills in Symbol.Calls, Units and IO and lists Analysis.Entries.
 type tracer interface {
 	trace(files []*file, t *tables, a *facts.Analysis)
-}
-
-// keys returns the keys set to true, sorted.
-func keys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k, v := range m {
-		if v {
-			out = append(out, k)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // tbind is what a name stands for in a file of product code.
@@ -96,6 +83,9 @@ type tracing struct {
 	// madeOutside returns the objects the code outside functions makes in place, and the methods
 	// called on them; nil for a language that reads none.
 	madeOutside func(skip map[uintptr]bool) callLines
+	// own is the prefix of the names the file declares at its top (tfunc.own), when it is not the
+	// file's unit: Python names a function by its module.
+	own string
 }
 
 // traceFiles fills in the facts of the functions each file lists, and appends the entry points

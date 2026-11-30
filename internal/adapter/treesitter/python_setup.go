@@ -62,8 +62,7 @@ func pyAutouse(f *file, n *node) bool {
 // and setup_function. Reading the clock or sleeping there makes every test they run for depend on time, so each hazard is reported at the
 // setup's own line. Only those hazards are the test's: what the setup calls is not what it guards.
 func (pf *pyFile) setupHazards(t *testFacts, class *node) {
-	sw := &pyWalk{pf: pf, t: newTest(pf.f, "", pf.f.root), vars: map[string]string{}, locals: map[string]bool{},
-		kinds: map[string]vkind{}, walking: map[string]bool{}}
+	sw := pf.walker(newTest(pf.f, "", pf.f.root), nil, map[string]string{}, map[string]bool{})
 	for _, name := range pf.autouseInReach() {
 		sw.fixture(name)
 	}

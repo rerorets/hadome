@@ -28,8 +28,17 @@ func (t *vtype) shape() (ast.Expr, scope) {
 	return nil, scope{}
 }
 
-// field returns the type of a struct field, an embedded one included.
+// field returns the type of a struct field, an embedded one included, with what a literal put in
+// it (cells).
 func (t *vtype) field(name string) *vtype {
+	if t != nil && t.cells[name] != nil {
+		return t.cells[name].over(t.declaredField(name))
+	}
+	return t.declaredField(name)
+}
+
+// declaredField returns the type a struct field is declared with.
+func (t *vtype) declaredField(name string) *vtype {
 	e, in := t.shape()
 	st, ok := e.(*ast.StructType)
 	if !ok {
@@ -48,8 +57,18 @@ func (t *vtype) field(name string) *vtype {
 	return nil
 }
 
-// elem returns the type of the elements of a slice, an array, a map or a channel.
+// elem returns the type of the elements of a slice, an array, a map or a channel, with what the
+// rows of a literal hold.
 func (t *vtype) elem() *vtype {
+	if t != nil && t.rows != nil {
+		return t.rows.over(t.declaredElem())
+	}
+	return t.declaredElem()
+}
+
+// declaredElem returns the type the elements of a slice, an array, a map or a channel are declared
+// with.
+func (t *vtype) declaredElem() *vtype {
 	e, in := t.shape()
 	switch x := e.(type) {
 	case *ast.ArrayType:

@@ -7,7 +7,6 @@ import (
 	"go/ast"
 	"go/token"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/rerorets/hadome/internal/facts"
@@ -149,8 +148,8 @@ func (w *walker) call(c *ast.CallExpr) {
 	case *ast.SelectorExpr:
 		w.selectorCall(c, fun)
 	case *ast.Ident: // builtins and helpers declared in test files are neither targets nor unresolved
-		if t, ok := w.lookup(fun.Name); ok && t != nil && t.method != "" {
-			w.methodValueCall(t.method, c)
+		if t := w.funcValue(fun.Name); t != nil {
+			w.callValue(t, c)
 		} else if id := w.qualify(fun, func(id string) bool { _, ok := w.idx.funcs[id]; return ok }); id != "" {
 			w.record(id, c)
 		} else if w.qualify(fun, func(id string) bool { return w.idx.values[id] }) != "" {
@@ -180,8 +179,13 @@ func (w *walker) selectorCall(c *ast.CallExpr, sel *ast.SelectorExpr) {
 		}
 	}
 	// A method of a value whose type is declared: a variable, a field (tc.store.Append()), the
-	// result of a call (store.New().Len()) or a literal ((Config{}).Validate()).
+	// result of a call (store.New().Len()) or a literal ((Config{}).Validate()). A field holding
+	// functions of a table's rows calls them (tc.run()).
 	t := w.valueType(sel.X)
+	if f := t.field(name); f.holdsFunc() {
+		w.callValue(f, c)
+		return
+	}
 	if t != nil && t.id != "" && (ast.IsExported(name) || w.ownType(t.id)) {
 		w.asking = t.asserted
 		w.record(t.id+"."+name, c)
@@ -346,6 +350,9 @@ func (w *walker) subtest(fn ast.Expr) {
 
 func (w *walker) packageCall(c *ast.CallExpr, p, name string) {
 	w.errorsAs(c, p, name)
+	if w.trace == nil {
+		w.runs(c, p, name)
+	}
 	if w.tables.io.has(p) {
 		w.trace.doesIO()
 	}
@@ -366,28 +373,21 @@ func (w *walker) packageCall(c *ast.CallExpr, p, name string) {
 			w.hazard(facts.HazardAlwaysTrue, c)
 		}
 	case w.idx.internal(p):
-		h, support := w.idx.support[p][name]
-		switch _, fn := w.idx.funcs[p+"."+name]; {
-		case fn:
-			w.record(p+"."+name, c)
-		case support:
-			w.followSupport(h, c)
-		case w.idx.types[p+"."+name]: // a conversion runs no code of the package
-		default: // a function variable, or a package hadome did not read
-			w.test.Unresolved++
-		}
+		w.internalCall(c, p, name)
 	}
 }
 
-func firstString(c *ast.CallExpr) string {
-	if len(c.Args) == 0 {
-		return ""
+// internalCall counts a call of a package of the repository: a function, a helper of a test support
+// package, or a conversion, which runs no code of the package.
+func (w *walker) internalCall(c *ast.CallExpr, p, name string) {
+	h, support := w.idx.support[p][name]
+	switch _, fn := w.idx.funcs[p+"."+name]; {
+	case fn:
+		w.record(p+"."+name, c)
+	case support:
+		w.followSupport(h, c)
+	case w.idx.types[p+"."+name]:
+	default: // a function variable, or a package hadome did not read
+		w.test.Unresolved++
 	}
-	if lit, ok := c.Args[0].(*ast.BasicLit); ok {
-		s, err := strconv.Unquote(lit.Value)
-		if err == nil {
-			return s
-		}
-	}
-	return "(computed)"
 }

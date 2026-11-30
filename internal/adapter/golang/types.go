@@ -89,6 +89,17 @@ type vtype struct {
 	// asserted is true for a value taken out of another by asking whether it holds the type:
 	// x.(T), errors.As(err, &v), a case of a type switch (facts.Symbol.Asserted).
 	asserted bool
+	// fns are the functions and methods of the repository a function value may hold: the one it
+	// names (f := store.Append), or those of every row of the table it was taken out of. lit is true
+	// when it may hold a function literal written in such a table, whose calls are counted where the
+	// table is walked.
+	fns []string
+	lit bool
+	// cells are what the fields of a struct written as a literal hold, by field name: tc.run of the
+	// rows {run: store.Append}. rows is what the elements of a slice, array or map written as a
+	// literal hold, all rows together. Both hold only fns and lit, and further cells and rows.
+	cells map[string]*vtype
+	rows  *vtype
 }
 
 // askedFor returns the type of a value taken out by asking whether it holds t.
@@ -112,6 +123,8 @@ type declRef struct {
 	// nth is which of value's results the variable takes, for var a, b = f(); it is 0 otherwise.
 	nth int
 	in  scope
+	// path is the file that declares a package-level variable of a test package; "" elsewhere.
+	path string
 }
 
 // qualify turns pkg.Name (or Name in the same package) into "<import path>.<Name>" when known.
@@ -199,10 +212,13 @@ func (s scope) valueTypeAt(e ast.Expr, depth int) *vtype {
 			return s.valueTypeAt(e.X, depth+1).elem()
 		}
 	case *ast.CompositeLit:
-		if t := s.resolve(e.Type); t != nil {
-			return t
+		t := s.resolve(e.Type)
+		if t == nil {
+			t = s.external(e.Type) // an interface cannot be made by a composite literal
 		}
-		return s.external(e.Type) // an interface cannot be made by a composite literal
+		return s.literal(t, e, depth)
+	case *ast.FuncLit:
+		return &vtype{expr: e.Type, in: s, lit: true}
 	case *ast.CallExpr:
 		return s.resultType(e, 0, depth)
 	case *ast.Ident, *ast.SelectorExpr:
@@ -243,6 +259,9 @@ func (s scope) nameType(e ast.Expr, depth int) *vtype {
 	}
 	if id := s.qualify(e, func(id string) bool { _, ok := s.idx.varDecls[id]; return ok }); id != "" {
 		return s.idx.varType(id, depth+1, s.build)
+	}
+	if id := s.qualify(e, func(id string) bool { return s.idx.funcs[id] }); id != "" {
+		return &vtype{fns: []string{id}} // a function value: f := store.Append
 	}
 	sel, ok := e.(*ast.SelectorExpr)
 	if !ok || s.isPackage(sel.X) {

@@ -52,6 +52,15 @@ type tsFile struct {
 	outerModules map[string]string
 	// sideEffects are the units the file loads with a bare await import('./m') outside its tests.
 	sideEffects []string
+	// processes are the local names of the functions that start a program, by the function's name,
+	// and of the modules holding them followed by a dot (see bindProcess).
+	processes map[string]string
+	// fixtures are the fixtures of Playwright the file's tests may take that drive the application
+	// from outside (see browserFixtures).
+	fixtures map[string]bool
+	// aliases are the variables declared outside the tests whose value names functions of the
+	// repository (see bindAliases).
+	aliases map[string][]tsAlias
 }
 
 var tsLoops = set("for_statement", "for_in_statement", "while_statement", "do_statement")
@@ -81,12 +90,14 @@ func (tf *tsFile) bind() {
 			if spec == "supertest" {
 				tf.bindDriver(top)
 			}
+			tf.bindProcess(top, spec)
 			tf.browser = tf.browser || tf.playwright(spec)
 			tf.bindImport(top, spec)
 		case "lexical_declaration", "variable_declaration":
 			for _, d := range named(top) {
 				if spec := tf.required(d.ChildByFieldName("value")); spec != "" {
 					tf.bindImport(d.ChildByFieldName("name"), spec)
+					tf.bindProcess(d.ChildByFieldName("name"), spec)
 				}
 			}
 		case "expression_statement":
@@ -126,6 +137,8 @@ type tsWalk struct {
 	// rows are the parameters of a describe.each or it.each callback bound to functions of the
 	// repository in its table: name -> the targets, one per row that holds one.
 	rows map[string][]string
+	// cwd is the directory the call that starts a program being read gives, or nil.
+	cwd *node
 }
 
 func (w *tsWalk) walk(body *node) {
@@ -224,9 +237,9 @@ func (w *tsWalk) call(n *node) {
 	switch fn.Kind() {
 	case "identifier":
 		if targets, ok := w.rows[callee]; ok {
-			for _, target := range targets {
-				w.t.call(target, scopeArg(w.tf.r.scopes, target, args))
-			}
+			w.callRows(targets, args)
+		} else if targets := w.alias(callee); targets != nil {
+			w.callRows(targets, args)
 		} else if target, ok := w.loaded[callee]; ok {
 			w.t.call(target, scopeArg(w.tf.r.scopes, target, args))
 		} else if target, ok := w.tf.names[callee]; ok {
@@ -254,27 +267,16 @@ func (w *tsWalk) call(n *node) {
 	}
 }
 
-// tool records a call of the testing tools: an assertion, an HTTP test client, a skip, fake
-// timers, loading a module for what it does, or a hazard. It reports whether the call is done with.
-func (w *tsWalk) tool(n, fn *node, callee string, args []*node) bool {
-	if (callee != "expect" && callee != "expect.soft") || w.matched(n) {
-		w.t.assertion(callee, w.tf.t.asserts)
+// callRows records a call of a name bound to functions: each of them, or an unresolved call for
+// what a table hadome cannot read holds ("").
+func (w *tsWalk) callRows(targets []string, args []*node) {
+	for _, target := range targets {
+		if target == "" {
+			w.t.test.Unresolved++
+		} else {
+			w.t.call(target, scopeArg(w.tf.r.scopes, target, args))
+		}
 	}
-	if w.tf.drivers[callee] || w.appRequest(fn, args) {
-		w.t.test.Drives = true
-	}
-	if w.skips(n, callee, args) || w.timers(callee) {
-		return true
-	}
-	if unit := w.tf.dynamicImport(n); unit != "" && tsDiscarded(n) {
-		w.t.call(w.tf.unitOf(unit), nil) // await import('./setup'): the module runs for what it does when loaded
-		return true
-	}
-	cat, ok := w.tf.t.calls[callee]
-	if ok && (!w.fake || (cat != facts.HazardClock && cat != facts.HazardSleep)) {
-		w.t.hazard(cat, n)
-	}
-	return ok
 }
 
 // memberTarget names what obj.prop() calls: a function of a module or a method of a class. Else
@@ -349,9 +351,7 @@ func (w *tsWalk) element(n *node) {
 	case "identifier":
 		target = w.tf.names[f.text(name)]
 		if targets, ok := w.rows[f.text(name)]; ok {
-			for _, t := range targets {
-				w.t.call(t, nil)
-			}
+			w.callRows(targets, nil)
 		} else if v, ok := w.tf.via[f.text(name)]; ok {
 			w.followSupport(v[0], v[1], nil)
 		} else if w.tf.unresolved[f.text(name)] {

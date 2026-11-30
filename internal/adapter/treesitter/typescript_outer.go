@@ -35,7 +35,7 @@ type tsSetups struct {
 // or in a describe block: its initializer, what is assigned to it there or in a hook, and the
 // statements there that use it (register(app)). A test that uses the variable runs them. A
 // variable holding a function is a helper instead, followed when called. Names taken from a module
-// loaded with import() are recorded as such, and a bare await import('./m') as the file's side
+// loaded with import() are recorded as such too, and a bare await import('./m') as the file's side
 // effect.
 func (tf *tsFile) bindSetups() {
 	s := &tsSetups{tf: tf, declared: map[string]bool{}, assigned: map[string][]tsSetup{}}
@@ -66,8 +66,8 @@ func (s *tsSetups) visit(n, scope *node, outer, hook bool) {
 			return
 		}
 	case "variable_declarator":
-		if outer && s.declarator(n, scope) {
-			return
+		if outer {
+			s.declarator(n, scope)
 		}
 	case "assignment_expression":
 		if outer || hook {
@@ -112,27 +112,27 @@ func (s *tsSetups) note(name string, value, scope *node) {
 	}
 }
 
-// declarator records an outer declaration, and reports whether it loads a module.
-func (s *tsSetups) declarator(n, scope *node) bool {
+// declarator records an outer declaration, except a require() at the top of the file, which bind
+// reads as an import. A module loaded anywhere else is a setup of the names it binds as well, so
+// what it loads is part of the Body of the tests that use them.
+func (s *tsSetups) declarator(n, scope *node) {
 	pattern, value := n.ChildByFieldName("name"), n.ChildByFieldName("value")
 	if scope.Kind() == "program" && s.tf.required(value) != "" {
-		return true // bind reads a require() at the top of the file, into a support file too
+		return // bind reads a require() at the top of the file, into a support file too
 	}
-	if s.tf.bindLoad(pattern, value, s.tf.outerModules, s.tf.outerLoaded) {
-		return true
-	}
+	s.tf.bindLoad(pattern, value, s.tf.outerModules, s.tf.outerLoaded)
 	for _, name := range tsPatternNames(s.tf.f, pattern) {
 		s.declared[name] = true
 		if value != nil {
 			s.note(name, value, scope)
 		}
 	}
-	return false
 }
 
 func (s *tsSetups) assignment(n, scope *node) {
 	left, right := n.ChildByFieldName("left"), n.ChildByFieldName("right")
-	if left != nil && left.Kind() == "identifier" && !s.tf.bindLoad(left, right, s.tf.outerModules, s.tf.outerLoaded) {
+	if left != nil && left.Kind() == "identifier" {
+		s.tf.bindLoad(left, right, s.tf.outerModules, s.tf.outerLoaded)
 		s.note(s.tf.f.text(left), right, scope)
 	}
 }

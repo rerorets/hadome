@@ -28,7 +28,7 @@ it('reduce', () => { const xs = [1, 2]; expect(xs.reduce((s, x) => s + x, 0)).to
 it('max', () => { const xs = [1, 2]; expect(Math.max(...xs)).toBe(2) })
 it('nested', () => { const o = { xs: [] }; o.xs.push(1); expect(o.xs.length).toBe(1) })
 it('parsed', () => {
-  const out = JSON.parse(execFileSync('node', ['run.mjs']))
+  const out = JSON.parse(execFileSync('git', ['log', '--format=json']))
   const pick = (arr, k) => arr.find((x) => x.k === k)
   expect(pick(out.items, 'a').n).toBe(1)
 })

@@ -125,3 +125,19 @@ test "test_module" calls=[app/store.seed×1/0] hazards=[] skip=false:"" unresolv
 test "test_value" calls=[] hazards=[] skip=false:"" unresolved=1
 `)
 }
+
+// viewpoint: behaviour
+// target: the Python reader
+// When the projects holding the importing file have no such module, the other projects' roots are
+// searched in path order, whatever order their files were found in: pkgs/ comes before
+// pkgs/addons/, though pkgs/addons/common.py is the first file.
+func TestPythonSearchesOtherProjectsInPathOrder(t *testing.T) {
+	expect(t, calls(t, "python",
+		"pkgs/addons/common.py", "def load():\n    return 2\n",
+		"pkgs/addons/pyproject.toml", "[project]\nname = \"addons\"\n",
+		"pkgs/common.py", "def load():\n    return 1\n",
+		"pkgs/pyproject.toml", "[project]\nname = \"pkgs\"\n",
+		"tests/test_common.py", "from common import load\n\n\ndef test_load():\n    assert load() == 1\n",
+	), `
+test_load calls=[pkgs/common.load] unresolved=0`)
+}

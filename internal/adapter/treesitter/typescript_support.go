@@ -18,11 +18,14 @@ func (r *typescript) testFile(f *file, t *tables) *tsFile {
 	tf := &tsFile{f: f, r: r, t: t, names: map[string]string{}, spaces: map[string]string{}, via: map[string][2]string{},
 		unresolved: map[string]bool{}, external: map[string]bool{}, helpers: map[string][]tsHelper{}, comments: map[int]string{},
 		outer: map[string]string{}, setups: map[string][]tsSetup{},
-		setupNodes: map[uintptr]bool{}, outerLoaded: map[string]string{}, outerModules: map[string]string{}}
+		setupNodes: map[uintptr]bool{}, outerLoaded: map[string]string{}, outerModules: map[string]string{},
+		processes: map[string]string{}, aliases: map[string][]tsAlias{}}
 	tf.bind()
+	tf.fixtures = r.browserFixtures(f.path, map[string]bool{})
 	tf.bindLoaders()
 	tf.bindOuter()
 	tf.bindSetups()
+	tf.bindAliases()
 	return tf
 }
 

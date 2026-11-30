@@ -345,6 +345,7 @@ Python のテストのクラスは、次のように見分けます。
 - **Kotlin の文字列テンプレート**: 文字列に埋め込んだ製品のコードの値（`"IN ($COUNTED)"`、`"${Kind.ORDERS.table}"`）も、読んだと数えます。`\$` で始まるものは埋め込みではありません。そうした文字列を初期値に使うフィールドも、上のフィールドと同じに数えます
 - **TypeScript の動的な import**: テストが文字列で名指した `import('./x')` で読み込んだモジュールから取り出した名前も読みます。ファイルの中の関数が1つのモジュールだけを読み込んで返すとき（モジュールを読み直すヘルパー）は、その関数の結果から取り出した名前も読みます
   - その関数が、読み込んだモジュールの関数を1つだけ返すとき（`return m.append`）は、結果を入れた名前をその関数として読みます。例: `const fn = await load(); fn()` は `append` を呼びます。返す関数が道筋によって違うときは読みません
+  - 読み込んだモジュールのメンバーを入れた名前も読みます。下の「あとから読み込むモジュール」にあります
 - **TypeScript の `require`**: 文字列で名指した `require('./x')` は、ファイルの直下でも `describe` の中でもテストの中でも、import と同じに読みます。例: `const { send } = require('./mail')`、`const mail = require('./mail')`
 - **TypeScript の JSX とヘルパー**: テストが呼ぶものには、JSX の要素（`<Page />`）で描いたリポジトリの部品も入ります。ファイルの中のヘルパーは、`function` の宣言でも、`const` に入れた関数（`const renderPage = () => …`）でもたどります。`describe` の中で宣言したものも同じです。同じ名前のヘルパーを複数の `describe` がそれぞれ宣言したときは、呼び出しを囲むいちばん内側のブロックのものをたどります。オブジェクトに入れた関数（`const helpers = { twice: (n) => … }` の `helpers.twice`）もたどります。テストのファイルの中で宣言した部品（`function Harness() { return <Field /> }`、`const Wrapper = () => <Field />`）を要素で描いたときも、ヘルパーと同じにたどります。ヘルパーを呼ぶと、引数の既定の値（`function make(store = createStore())`）も動くので、それも数えます
   - ヘルパーの引数は、呼ぶときに同じ位置に渡したものを指します。名前は問いません。例: `call(route, 'a')` の中の `r.GET()` は、`route` に入れたモジュールの `GET` です。渡せるのは、`import()` で読み込んだモジュール、import した名前やモジュール、テストで作った値です
@@ -371,19 +372,90 @@ Python のテストのクラスは、次のように見分けます。
   - fixture が同じファイルに無ければ、テストのディレクトリとその上のディレクトリの `conftest.py` から探します。近いものが先です
   - テストが受け取る fixture の本体は、ヘルパーと同じようにたどります。fixture の中で呼んだ製品のコードも、テストが動かすからです
   - 辞書などに入れた lambda は読みません
-- **HTTP のテストの道具**: 道具の入口を呼ぶテストは、アプリを外から動かすテスト（`Test.Drives`）とします。道具は、ファイルがその道具を import していることで見分けます。Python と Rust の道具は読みません
+- **本体の外から受け取るもの**: ファイルの直下の値、パラメタ化の表、あとから読み込むモジュール、アプリを外から動かす道具、子プロセスで動かすプログラムは、下のそれぞれの節にあります。どの言語にも当てる決まりは [adapters.ja.md](adapters.ja.md) の「テストが本体の外から受け取るもの」にあります
+
+テストからの呼び出しは Go のアダプタと同じように対象に解決します。たどるのは、各ファイルがリポジトリから import する名前と、import したクラスのコンストラクタで作った変数です。解決できない呼び出しは未解決として数えます。
+
+### ファイルの直下の値
+
+[adapters.ja.md](adapters.ja.md) の「テストが本体の外から受け取るもの」の決まりを、言語ごとに次の変数に当てます。製品の関数を名指す値（別名）を呼ぶと、その関数を呼んだと数えます。関数の並びから取り出して呼ぶと、並びのすべての関数を呼んだと数えます。
+
+| 言語 | 対象の変数 | 呼び方 |
+|---|---|---|
+| TypeScript | ファイルの直下か `describe` の直下で宣言した変数（`const build = Store.build`、`const FNS = [append, remove]`）。同じスコープで別の値を代入する変数は除きます | 変数を呼ぶ。`for…of` で取り出して呼ぶ |
+| Python | ファイルの直下で1回だけ代入した名前（lambda のヘルパーを除く）。テストのクラスの本体で代入した名前（`staticmethod(…)` も） | 名前を呼ぶ。`self.名前` かクラスの属性として呼ぶ。`for` で取り出して呼ぶ |
+| Rust | テストのモジュールの `const` と `static` | 名前を呼ぶ。`for` で取り出して呼ぶ（`iter()`・`into_iter()` も） |
+| Java | テストのクラスのフィールド（`static final List<IntUnaryOperator> FNS = List.of(Store::append, Store::remove)`） | 関数型のインターフェースのメソッド（`apply`・`applyAsInt`・`accept`・`get`・`getAsInt`・`test`・`run`・`call` など）を呼ぶ。拡張 for で取り出して呼ぶ |
+| Kotlin | テストのファイルの直下の値と、テストのクラス（`companion object` を含む）のプロパティ | 名前を関数として呼ぶか、`invoke` を呼ぶ。`for` で取り出して呼ぶ |
+
+- **製品の関数を名指す書き方**: TypeScript・Python・Rust では、import した名前と、モジュールやクラスを通した名前です（`Store.build`、`st.append`、`Store::build`）。Java と Kotlin ではメソッド参照です（`Store::append`、`::top`）
+- **並び**: 直接書いた配列・リスト・タプルです（`[a, b]`、`(a, b)`、`vec![a, b]`、`List.of(a, b)`、`listOf(a, b)`）
+- **初期値の呼び出しと読み取り**: TypeScript ではこれまでどおり「テストの前に動くもの」として数えます。Python と Rust では、値を使ったテストが初期値を1回だけ読みます。Java と Kotlin ではこれまでどおり「初期値で製品のコードの値を使うフィールド」として読んだと数えます
+- **Rust のマクロの中**: マクロの引数の中では呼んだか読んだかが分からないので、別名や並びの名前も読んだと数えます
+
+### パラメタ化の表
+
+[adapters.ja.md](adapters.ja.md) の「テストが本体の外から受け取るもの」の決まりを、言語ごとに次の表に当てます。
+
+| 言語 | 表 | 引数との対応 |
+|---|---|---|
+| TypeScript | `.each(表)` の表。直接書いた配列か、それだけを値に持つ外の変数 | 位置。行がオブジェクトで、引数が分割代入ならキー |
+| Python | 関数かクラスに付けた `@pytest.mark.parametrize(名前, 表)` の表。直接書いたリストかタプルか、それを値に持つファイルの直下の名前。行は値か、タプルか、`pytest.param(…)`。`@pytest.fixture(params=表)` の表は、fixture が `request.param` を返すとき、その fixture を受け取る引数に対応させます | 名前の文字列（`"a,b"`）かタプルと、位置 |
+| Rust | rstest の `#[case(…)]` と、引数に付けた `#[values(…)]`。test-case の `#[test_case(…)]` | `#[case]` は `#[case]` を付けた引数に順に、`#[test_case]` はすべての引数に順に（`=>` と `;` の前まで） |
+| Java | `@MethodSource` で名指す同じクラスのメソッド（名前が無ければテストと同じ名前のもの）と、`@FieldSource` で名指す同じクラスのフィールド。メソッドが返す値かフィールドの値が、直接書いた `Stream.of`・`List.of`・`Arrays.asList` のとき | 行が `Arguments.of(…)` なら位置、それ以外は1つめの引数 |
+| Kotlin | Java と同じ（`companion object` の `@JvmStatic` のメソッドも）。`listOf`・`arrayOf` も読みます | Java と同じ |
+
+- **表の中の呼び出し**: 表を書いたメソッドやフィールドも、テストと一緒に動くものとして読みます。表の関数リテラルの中の呼び出しもテストの呼び出しに数えます
+- **読めない表**: 別のクラスのメソッドを名指す `@MethodSource("pkg.Class#method")`、関数で作る表、内包表記などです。その表の引数を呼ぶと、未解決に数えます
+- **kotest の `withData`**: 読みません。hadome は kotest の spec をテストとして読まないからです
+
+### あとから読み込むモジュール
+
+- **TypeScript**
+  - `(await import(m)).名前` と `.default` を、そのモジュールの名前として読みます。`beforeAll` で代入したときも同じです
+  - `describe` やフックで外の変数にモジュールを読み込んだ文は、その変数を使うテストの本体の指紋に入れます（[adapters.ja.md](adapters.ja.md) の「本体の指紋」）
+  - `vi.importActual(m)`・`jest.requireActual(m)` は、`import(m)` と同じに読みます。モックしたテストの中で、本物のモジュールを取り出す書き方だからです。`await vi.importActual<T>(m)` は、文法の上では比べる式として読まれます。これも同じに読みます
+- **Python**: 文字列で名指した `importlib.import_module("a.b")` と、そうして読み込んだモジュールの `importlib.reload(mod)` の結果を、import と同じに読みます。ファイルの直下でもテストの中でも読みます。文字列で名指さずに読み込んだモジュールは、分からない値です
+- **Go・Rust・Java・Kotlin**: 文字列でモジュールを名指して読み込む書き方がありません。Java の `Class.forName` はリフレクションなので読みません
+
+### アプリを外から動かす道具
+
+道具でアプリを動かすテストは、アプリを外から動かすテスト（`Test.Drives`）とします。道具は、ファイルがその道具を import していることで見分けます。Go の道具は [adapters.ja.md](adapters.ja.md) の「各言語の読み方」にあります。
 
 | 言語 | 道具の入口 | import |
 |---|---|---|
 | Java、Kotlin | REST Assured の `given()` | `io.restassured` |
 | Java、Kotlin | MockMvc の `perform()` | `org.springframework.test.web.servlet` |
 | Java、Kotlin | WebTestClient の `exchange()` | `org.springframework.test.web.reactive.server` |
+| Java、Kotlin | Spring の `TestRestTemplate` の要求のメソッド（`getForObject`・`postForEntity`・`exchange` など） | `org.springframework.boot.test.web.client` |
+| Java、Kotlin | Playwright for Java、Selenium、Selenide のクラスを作るか、その静的なメソッドや関数を呼ぶ（`Playwright.create()`、`new ChromeDriver()`、`open(…)`） | `com.microsoft.playwright`、`org.openqa.selenium`、`com.codeborne.selenide` |
+| Kotlin | Ktor の `testApplication { }` | `io.ktor.server.testing` |
 | TypeScript | supertest の `request()` | `supertest` |
 | TypeScript | Hono の `app.request(…)`。最初の引数が `/` で始まる文字列か `new Request(…)` のとき、またはオブジェクトがリポジトリから import した名前のとき | 要らない（呼び出しの形で見分ける） |
 | TypeScript | `app.fetch(new Request(…))`。fetch の形で HTTP を受けるアプリに、メモリの中で要求を渡す | 要らない（呼び出しの形で見分ける） |
-| TypeScript | Playwright の fixture の `page`・`context`・`request` を受け取るテスト（`test('…', async ({ page }) => …)`）。ブラウザか HTTP でアプリを外から動かすからです。呼ばなくても、受け取れば Drives とします | `@playwright/test`。または、`@playwright/test` を import するテストの補助のファイル（`base.extend(…)` を持つ `e2e/fixtures.ts` など） |
+| TypeScript | Playwright の fixture の `page`・`context`・`request`・`browser` を受け取るテスト（`test('…', async ({ page }) => …)`）。ブラウザか HTTP でアプリを外から動かすからです。呼ばなくても、受け取れば Drives とします | `@playwright/test`。または、`@playwright/test` を import するテストの補助のファイル（`base.extend(…)` を持つ `e2e/fixtures.ts` など）。その補助のファイルが別の補助のファイルを通して import するときも同じです |
+| TypeScript | `base.extend(…)` で作った fixture のうち、定義の中で上の fixture か、それで作った fixture を受け取るもの（`operatorPage: async ({ page }, use) => …`）を受け取るテスト | 上と同じ。テストのファイルと、それが import するテストの補助のファイルで作った fixture を、たどれる限りたどります |
+| Python | pytest-playwright の fixture の `page`・`context`・`browser`・`new_context` を受け取るテスト | リポジトリの依存の一覧（`pyproject.toml`・`setup.cfg`・`setup.py`・`Pipfile`・`requirements*.txt`）が Playwright を挙げるか、Python のファイルが Playwright か pytest-playwright を import すること |
+| Python | Playwright（`sync_playwright()`）、Selenium（`webdriver.Chrome()`）から import した名前を呼ぶ | `playwright.sync_api`、`playwright.async_api`、`selenium` |
+| Python | Django の `Client()`・`AsyncClient()`、Django REST framework の `APIClient()` を作る。`unittest.TestCase` を継承するクラスのテストで `self.client` を呼ぶ | `django.test`、`rest_framework.test` |
+| Rust | thirtyfour と fantoccini に入る呼び出し（`WebDriver::new`、`ClientBuilder::native()`） | `use thirtyfour…`、`use fantoccini…`。または呼び出しのパスで名指すこと |
 
-テストからの呼び出しは Go のアダプタと同じように対象に解決します。たどるのは、各ファイルがリポジトリから import する名前と、import したクラスのコンストラクタで作った変数です。解決できない呼び出しは未解決として数えます。
+- 製品のアプリを作ってから要求を渡す書き方（FastAPI の `TestClient(app)`、Flask の `app.test_client()`、axum の `router().oneshot(…)`）は、これまでどおり製品のコードを呼ぶテストとして読みます
+
+### 子プロセスで動かすプログラム
+
+[adapters.ja.md](adapters.ja.md) の「テストが本体の外から受け取るもの」の決まりを、言語ごとに次の呼び出しに当てます。
+
+| 言語 | 起動する API | 動かすプログラムと、渡すもの |
+|---|---|---|
+| TypeScript | `child_process` の `execFile(Sync)`・`spawn(Sync)`・`exec(Sync)`・`fork`、execa の `execa`・`execaSync`・`execaNode`・`execaCommand(Sync)` | `node`・`process.execPath`・`tsx`・`ts-node`・`bun` とスクリプトのパス。`fork` と `execaNode` はパスだけ。`exec` のコマンドの文字列は、シェルの記号が無いときだけ空白で区切って読む |
+| Python | `subprocess` の `run`・`call`・`check_call`・`check_output`・`Popen` | `sys.executable`・`python`・`python3` と、スクリプトのパスか `-m モジュール`（`pkg/mod.py` か `pkg/mod/__main__.py`）。`-c` で渡したコードは何も数えない |
+| Rust | `std::process::Command`、assert_cmd | `env!("CARGO_BIN_EXE_名前")`、`Command::cargo_bin("名前")`、`cargo_bin!("名前")`。`src/bin/名前.rs` か `src/bin/名前/main.rs`、パッケージの名前なら `src/main.rs` の `main` |
+| Java、Kotlin | `ProcessBuilder`、`Runtime.getRuntime().exec` | `java` と、リポジトリのクラスの完全な名前。そのクラスの `main`、Kotlin のファイルのクラス（`MainKt`）なら、そのパッケージの直下の `main`。`-jar` で渡した jar は未解決 |
+
+- **TypeScript・Python のスクリプトの対象**: スクリプトのファイルの直下のコードが呼ぶ製品の関数（`File.Calls`）です。Python では `if __name__ == "__main__":` の中も入ります。何も呼ばなければ、そのファイルのユニットです
+- **パスの起点**: `__dirname`・`import.meta.url`・`Path(__file__)` から組み立てたパスは、テストのファイルを起点にします。hadome の読める `cwd` を呼び出しが渡すときは、そこを起点にします。それ以外はテストのファイルより上で一番近い `package.json`（TypeScript）か、`pyproject.toml`・`setup.cfg`・`pytest.ini`・`tox.ini`（Python）のディレクトリと、リポジトリの直下から探します。ファイルがあるのが1つだけのときに使います
+- **パスの組み立て**: TypeScript は `path.join`・`path.resolve`・`path.dirname`・`new URL(…, import.meta.url)`・`fileURLToPath` を、Python は `Path(…) / "x"`・`.parent`・`.resolve()`・`os.path.join`・`os.path.dirname`・`str(…)` を読みます。どちらも、それらだけを値に持つ外の変数（`const SCRIPT = path.join(__dirname, 'build.mjs')`、`ROOT = Path(__file__).parent`）を通しても読みます
 
 ### テストの中の値の種類
 
@@ -412,6 +484,10 @@ Python のテストのクラスは、次のように見分けます。
    - リポジトリのクラスを作る式は、そのクラスの型です
    - 別の変数なら、その変数の種類です
    - リポジトリの関数の戻り値は分かりません
+   - Python の `with 式 as 名前`・`async with` の名前は、式が外の型なら外の型です。式がリポジトリのクラスなら、そのクラスの `__enter__`（`__aenter__`）が `self` を返すときだけそのクラスの型で、それ以外は分かりません。式の種類が分からないとき（fixture が渡すものなど）は、これまでどおり名前の種類を決めません。決めると、これまで数えなかったメソッドが未解決になるからです
+   - Python の組み込みの `open(…)` の結果は外の型です
+   - Kotlin のスコープ関数 `use`・`let`・`also` のラムダの `it`（名前を付けた引数も）は、受け取る値と同じ種類です。ラムダの中だけで効きます。`use` と `let` の結果はラムダの最後の式の種類です。受け取る値の種類が分からないときは、Python の `with` と同じ理由で決めません
+   - Kotlin で外のライブラリのクラスを作る式（`File(p)`）は、外の型です
 3. **取り出した要素**。添字（`xs[0]`）、ループ（`for (const g of xs)`、`for g in xs`）、分割代入（`const [g] = xs`）で取り出した値です
    - 入れ物の要素の種類にします。外の型だけでできた入れ物（`string[][]`）の要素は、外の型です
    - 要素の種類の分からない入れ物の要素は、分かりません
@@ -422,6 +498,8 @@ Python のテストのクラスは、次のように見分けます。
    - 外の型の値のメソッド（`FRAMES.map(…)`）は呼び出しに数えず、代わりにその値を読んだと数えます。そうしないと、製品の値を読むテストが `tests/guards-nothing` で落ちます
    - リポジトリの型の値のメソッドは、その型のメソッドとして対象に数えます。例: `export const api = new Api()` のときの `api.get()` は `Api.get`
    - 宣言で決まらない値のメソッドは、これまでどおり、その値の名前のメソッドとして対象に数えます（`config.load()` は `config.load`）
+
+**Kotlin の拡張関数**: 製品のクラスでない値のメソッドの呼び出しが、ファイルから見える製品の直下の関数と同じ名前なら（`channel.awaitItem()`）、その拡張関数の呼び出しとして数えます。外の型の値でも、分からない値でも、関数を呼んだ結果でも同じです。外の型の値のメソッドを数えないだけだと、製品の拡張関数を呼ぶテストが `tests/guards-nothing` で落ちるからです。
 
 **その場で書いた値**: メソッドを呼ぶ相手が名前ではなく、その場で書いた値のときも、同じ決め方で決めます。例: `(st as any).makeStore()` は `any` が何も決めないので `st` で決め、`((Store) o).add(1)`・`(o as Store).add(1)`・`new Store().add(1)` は `Store.add` です。ただし、関数を呼んだ結果のメソッド（`makeStore().add(1)`）は数えません。`expect(x).toBe(1)` や `assertThat(x).isEqualTo(1)` のような検査の書き方も同じ形なので、未解決に数えると、ほとんどのテストに未解決が付くからです。
 
@@ -639,6 +717,7 @@ Kotlin の文法は、ファイルの直下で、引数のあるアノテーシ�
 - TypeScript の `node_modules` のパッケージを名指す `extends`（`@tsconfig/node20/tsconfig.json`）と、`package.json` の `exports` の部分パスの表。どちらも、別名やパッケージのソースを決めることがまれだからです
 - テストのファイルからしか import されないファイルを、テストの補助のファイルとみなすこと。役割は import を読む前に決めるので、import を読んでから役割を変えると、言語の読み方を2回に分けることになるからです
 - 型を推定して決めるゼロの値（戻り値の型を書いていない関数や、利用者が定義した型）
+- Cypress の `cy` で動かすテストと、Vue・Svelte のファイル。手元に実地で確かめるリポジトリが無いからです
 - ほかのファイルの定数を読んで、値がゼロの定数を見分けること。import をたどるには言語ごとのモジュールの読み方が要り、`Mutants` はそれを持たないからです。読めない定数は壊すので、テストが見落とすことにはなりません
 - Rust のマクロの呼び出し（`println!` など）を消すこと。マクロは、宣言や制御の流れを含むことがある
 - Python の `is` と `in` を反転すること

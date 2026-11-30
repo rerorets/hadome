@@ -345,6 +345,7 @@ func (w *rustWalk) bindLocals(p *node, k vkind) {
 		name := f.text(p)
 		w.locals[name] = true
 		delete(w.vars, name)
+		delete(w.rows, name)
 		w.kinds[name] = k
 		if k.repo != "" {
 			w.vars[name] = k.repo

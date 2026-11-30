@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path"
 	"strings"
 
 	"github.com/rerorets/hadome/internal/facts"
@@ -51,13 +52,17 @@ type index struct {
 	// strs are the package-level constants and variables whose value is a string expression, by
 	// "<import path>.<Name>", or "<test package key>.<Name>" for those of test files.
 	strs map[string]strDecl
+	// dirs maps the directory of each package of the code to its import path, for go run of a
+	// directory.
+	dirs map[string]string
 }
 
 func buildIndex(files []parsedFile, modules map[string]string, helpers map[string]map[string]helper) *index {
 	idx := &index{funcs: map[string]bool{}, methods: map[string]bool{}, results: map[string][][]declRef{}, types: map[string]bool{},
 		typeDecls: map[string][]declRef{}, testTypes: map[string]declRef{}, testVars: map[string]declRef{},
 		values: map[string]bool{}, varDecls: map[string][]declRef{}, consts: map[string]bool{},
-		scopes: map[string]int{}, support: map[string]map[string]helper{}, strs: map[string]strDecl{}}
+		scopes: map[string]int{}, support: map[string]map[string]helper{}, strs: map[string]strDecl{},
+		dirs: map[string]string{}}
 	for _, m := range modules {
 		idx.modules = append(idx.modules, m)
 	}
@@ -68,7 +73,7 @@ func buildIndex(files []parsedFile, modules map[string]string, helpers map[strin
 			in.testKey = helperKey(pf)
 			in.helpers = helpers[in.testKey]
 			idx.addStrs(pf, in)
-			idx.addTestDecls(pf.file, in)
+			idx.addTestDecls(pf.path, pf.file, in)
 			continue
 		}
 		idx.addStrs(pf, in)
@@ -76,6 +81,7 @@ func buildIndex(files []parsedFile, modules map[string]string, helpers map[strin
 			idx.addSupport(pf)
 			continue
 		}
+		idx.dirs[path.Dir(pf.path)] = pf.pkgPath
 		for _, decl := range pf.file.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
@@ -126,7 +132,7 @@ func (idx *index) addValues(pkgPath string, tok token.Token, s *ast.ValueSpec, i
 }
 
 // addTestDecls indexes the package-level types and variables of a test file.
-func (idx *index) addTestDecls(f *ast.File, in scope) {
+func (idx *index) addTestDecls(p string, f *ast.File, in scope) {
 	for _, decl := range f.Decls {
 		d, ok := decl.(*ast.GenDecl)
 		if !ok {
@@ -141,7 +147,9 @@ func (idx *index) addTestDecls(f *ast.File, in scope) {
 					continue
 				}
 				for i, n := range s.Names {
-					idx.testVars[in.testKey+"."+n.Name] = specRef(s, i, in)
+					ref := specRef(s, i, in)
+					ref.path = p
+					idx.testVars[in.testKey+"."+n.Name] = ref
 				}
 			}
 		}

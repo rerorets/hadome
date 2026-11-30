@@ -32,6 +32,20 @@ type pyFile struct {
 	fixtureDefs map[string]*node
 	// autouse are the names of the file's pytest fixtures marked autouse=True, in file order.
 	autouse []string
+	// values are the names the file assigns once at its top, by their value, and aliases those of
+	// them that name functions of the repository (see bindValues).
+	values  map[string]*node
+	aliases map[string][]string
+	// drivers are the local names the file imports from a browser driver or a test client (see
+	// bindDrivers); django is true when it imports Django's test client.
+	drivers map[string]bool
+	django  bool
+	// processes are the local names of subprocess's functions that start a program, and of the
+	// module itself followed by a dot; executable is the local name of sys.executable imported
+	// alone, and fromImportlib the names imported from importlib.
+	processes     map[string]bool
+	executable    string
+	fromImportlib map[string]string
 }
 
 var (
@@ -76,6 +90,7 @@ func (pf *pyFile) bind() {
 				pf.unresolved[local] = true
 			}
 		}
+		pf.bindDrivers(im)
 		if im.internal {
 			pf.bindImport(im)
 		}
@@ -117,88 +132,6 @@ func (pf *pyFile) importsMock(im pyImport) bool {
 	return false
 }
 
-// test reads one test; n is its (possibly decorated) definition, class the enclosing class's.
-func (pf *pyFile) test(name string, n, class *node) facts.Test {
-	f := pf.f
-	def := definition(n)
-	t := newTest(f, name, def)
-	t.test.Declared = declaredBefore(f, def, docstringLines(f, def)...)
-	var context []codeIn
-	if class != nil {
-		for _, c := range append(pf.classAutouse(class), pf.classSetups(class)...) {
-			context = append(context, codeIn{c.pf.f, c.n})
-		}
-	}
-	// A class's decorators (@pytest.mark.parametrize) give every test in it its inputs.
-	var inputs []*node
-	if class != nil && class.Kind() == "decorated_definition" {
-		for _, c := range named(class) {
-			if c.Kind() == "decorator" {
-				inputs = append(inputs, c)
-			}
-		}
-	}
-	nodes := append(inputs, n)
-	t.fingerprint(nodes, append(pyNameOnly(f, nodes), def.ChildByFieldName("name")), context...)
-	for _, d := range []*node{class, n} {
-		if d != nil && d.Kind() == "decorated_definition" {
-			pf.decorators(t, d)
-		}
-	}
-	for _, m := range pf.mocks {
-		t.fileHazard(facts.HazardMock, m)
-	}
-	for _, p := range pyParams(f, def) {
-		if p == "mocker" {
-			t.hazard(facts.HazardMock, def.ChildByFieldName("parameters"))
-		}
-	}
-	pf.setupHazards(t, class)
-	w := &pyWalk{body: def.ChildByFieldName("body"), pf: pf, t: t, vars: pf.given(def, class), locals: map[string]bool{},
-		kinds: map[string]vkind{}, walking: map[string]bool{}}
-	for _, p := range pyParams(f, def) {
-		w.fixture(p)
-	}
-	w.walk(w.body)
-	return t.done()
-}
-
-func (pf *pyFile) decorators(t *testFacts, d *node) {
-	for _, dec := range named(d) {
-		if dec.Kind() != "decorator" || dec.NamedChildCount() == 0 {
-			continue
-		}
-		e := dec.NamedChild(0)
-		callee, args := pf.f.text(e), (*node)(nil)
-		if e.Kind() == "call" {
-			callee, args = pf.f.field(e, "function"), e.ChildByFieldName("arguments")
-		}
-		if pySkips[callee] {
-			t.skip(pf.reason(args), dec)
-		}
-		if strings.HasSuffix(callee, "patch") || strings.Contains(callee, "patch.") {
-			t.hazard(facts.HazardMock, dec)
-		}
-	}
-}
-
-// reason is the reason= argument of a skip, or else its first string argument.
-func (pf *pyFile) reason(args *node) string {
-	if args == nil {
-		return ""
-	}
-	first := ""
-	for _, a := range named(args) {
-		if a.Kind() == "keyword_argument" && pf.f.field(a, "name") == "reason" {
-			return unquote(pf.f.field(a, "value"))
-		}
-		if a.Kind() == "string" && first == "" {
-			first = unquote(pf.f.text(a))
-		}
-	}
-	return first
-}
-
 type pyWalk struct {
 	body   *node // the test's own body; branches above it do not count
 	pf     *pyFile
@@ -209,6 +142,29 @@ type pyWalk struct {
 	// not the repository's.
 	kinds   map[string]vkind
 	walking map[string]bool
+	// rows are the names bound to functions of the repository by the rows of a table or a loop
+	// over a list of them; opaque are the names bound by a table hadome cannot read, whose calls it
+	// cannot identify.
+	rows   map[string][]string
+	opaque map[string]bool
+	// used are the names at the top of the file whose value the walk has read (useValue), and
+	// spaces the locals holding a module loaded with importlib.
+	used   map[string]bool
+	spaces map[string]string
+	// unittest is true in a test of a unittest.TestCase class, whose self.client Django provides.
+	unittest bool
+	// className is the name of the test's class, and classAliases the attributes its body assigns
+	// that name functions of the repository (see classAliases).
+	className    string
+	classAliases map[string][]string
+}
+
+// walker makes a walker of the file for a test, which shares walking with the walker it is made
+// from, if any.
+func (pf *pyFile) walker(t *testFacts, body *node, vars map[string]string, walking map[string]bool) *pyWalk {
+	return &pyWalk{body: body, pf: pf, t: t, vars: vars, locals: map[string]bool{}, kinds: map[string]vkind{},
+		walking: walking, rows: map[string][]string{}, opaque: map[string]bool{}, used: map[string]bool{},
+		spaces: map[string]string{}}
 }
 
 func (w *pyWalk) walk(body *node) {
@@ -220,13 +176,19 @@ func (w *pyWalk) visit(n *node, kind string) bool {
 	if p := n.Parent(); p != nil && p.Kind() == "for_statement" && p.ChildByFieldName("left") == n {
 		// the walk takes each of a loop's children on its own, the declared names first
 		w.bindLocals(n, w.kindOf(p.ChildByFieldName("right")).element())
+		w.loopRows(n, p.ChildByFieldName("right"))
 	}
 	switch kind {
 	case "assignment":
 		left, right := n.ChildByFieldName("left"), n.ChildByFieldName("right")
 		if left != nil {
 			w.bindLocals(left, w.typeKind(n.ChildByFieldName("type")).or(func() vkind { return w.kindOf(right) }))
+			if mod := w.pf.importModule(right, w.spaces); mod != "" && left.Kind() == "identifier" {
+				w.spaces[f.text(left)] = mod
+			}
 		}
+	case "as_pattern":
+		w.withAs(n)
 
 	case "assert_statement":
 		w.t.test.Asserts++
@@ -236,13 +198,28 @@ func (w *pyWalk) visit(n *node, kind string) bool {
 	case "call":
 		w.call(n)
 	case "identifier":
-		if _, ok := w.pf.names[f.text(n)]; ok {
-			w.t.readName(n, pyUses)
-		} else if _, ok := w.pf.spaces[f.text(n)]; ok {
-			w.t.readName(n, pyUses)
-		}
+		w.identifier(n)
 	}
 	return true
+}
+
+// identifier records a read of a name of the repository, a module or a name bound to its functions,
+// or walks the value of a name at the top of the file the test uses.
+func (w *pyWalk) identifier(n *node) {
+	name := w.pf.f.text(n)
+	_, imported := w.pf.names[name]
+	_, space := w.pf.spaces[name]
+	_, local := w.spaces[name]
+	_, rows := w.rows[name]
+	if p := n.Parent(); p != nil && (p.Kind() == "for_statement" || p.Kind() == "assignment") && isField(p, "left", n) {
+		return // the loop or the assignment binds it
+	}
+	switch {
+	case imported || space || local || rows:
+		w.t.readName(n, pyUses)
+	case !w.locals[name]:
+		w.useValue(name)
+	}
 }
 
 func alwaysTruePy(f *file, n *node) bool {
@@ -271,6 +248,10 @@ func (w *pyWalk) call(n *node) {
 		return
 	}
 	w.checks(callee, args)
+	if w.drives(fn) {
+		w.t.test.Drives = true
+	}
+	w.process(fn, args) // a program it starts can also be a hazard the configuration names, and counts as both
 	if cat, ok := w.pf.t.calls[callee]; ok {
 		w.t.hazard(cat, n)
 		return
@@ -290,6 +271,16 @@ func (w *pyWalk) target(fn *node) string {
 		if tg, ok := w.pf.names[name]; ok {
 			return tg
 		}
+		if rows, ok := w.rowsOf(name); ok {
+			for _, r := range rows {
+				w.t.call(r, nil)
+			}
+			return ""
+		}
+		if w.opaque[name] {
+			w.t.test.Unresolved++
+			return ""
+		}
 		if v, ok := w.pf.via[name]; ok && v[1] != "" {
 			w.followSupport(v[0], v[1])
 		} else if w.pf.unresolved[name] {
@@ -298,6 +289,12 @@ func (w *pyWalk) target(fn *node) string {
 			w.follow(name)
 		}
 	case "attribute":
+		if rows, ok := w.classRows(fn); ok {
+			for _, r := range rows {
+				w.t.call(r, nil)
+			}
+			return ""
+		}
 		return w.attributeTarget(fn)
 	}
 	return ""
@@ -316,7 +313,7 @@ func (w *pyWalk) attributeTarget(fn *node) string {
 			return k.repo + "." + attr
 		}
 	}
-	for _, owners := range []map[string]string{w.pf.spaces, w.vars} {
+	for _, owners := range []map[string]string{w.spaces, w.pf.spaces, w.vars} {
 		if owner, ok := owners[obj]; ok {
 			return owner + "." + attr
 		}

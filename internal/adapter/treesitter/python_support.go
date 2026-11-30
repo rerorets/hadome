@@ -12,9 +12,11 @@ package treesitter
 func (r *python) testFile(f *file, t *tables) *pyFile {
 	pf := &pyFile{f: f, r: r, t: t, names: map[string]string{}, spaces: map[string]string{}, via: map[string][2]string{},
 		unresolved: map[string]bool{}, helpers: map[string]*node{}, fixtures: map[string]string{},
-		fixtureDefs: map[string]*node{}}
+		fixtureDefs: map[string]*node{}, values: map[string]*node{}, aliases: map[string][]string{},
+		drivers: map[string]bool{}, processes: map[string]bool{}, fromImportlib: map[string]string{}}
 	pf.bind()
 	pf.bindSetup()
+	pf.bindValues()
 	return pf
 }
 
@@ -76,8 +78,7 @@ func (w *pyWalk) in(pf *pyFile, walk func(*pyWalk)) {
 		walk(w)
 		return
 	}
-	sub := &pyWalk{body: w.body, pf: pf, t: w.t, vars: map[string]string{}, locals: map[string]bool{},
-		kinds: map[string]vkind{}, walking: w.walking}
+	sub := pf.walker(w.t, w.body, map[string]string{}, w.walking)
 	prev := w.t.f
 	w.t.f = pf.f
 	walk(sub)

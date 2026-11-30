@@ -99,7 +99,8 @@ func (t *trace) route(w *walker, c *ast.CallExpr) bool {
 			inner := &walker{scope: w.scope, fset: w.fset, tables: w.tables, tParams: map[string]bool{},
 				calls: map[string]*callCount{}, walking: map[string]bool{}, curPath: w.curPath,
 				callees: map[ast.Expr]bool{}, fields: map[*ast.Ident]bool{}, file: w.file,
-				texts: map[textKey]*textCount{}, sinkKeys: map[textKey]bool{}, noTexts: w.noTexts}
+				texts: map[textKey]*textCount{}, sinkKeys: map[textKey]bool{}, noTexts: w.noTexts,
+				usedVars: map[string]bool{}}
 			inner.local = newBlock(w.local)
 			inner.bindParams(lit.Type, nil)
 			ast.Inspect(lit.Body, inner.visit)
