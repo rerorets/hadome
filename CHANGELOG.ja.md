@@ -15,6 +15,13 @@ hadome の利用者に見える変更を、バージョンごとに書きます�
 
 https://github.com/rerorets/hadome/releases
 
+## 0.13.1 - 2026-12-01
+
+### その他
+
+- 新しいコマンド `hadome inspect` は、1つのバージョンにあるルール違反を、base と比べずに全部並べます。既定は作業ツリーで、`--rev REV` でリビジョンを、`--dir DIR` でディレクトリを並べます。例外は理由と一緒に別の一覧で出します。変更を見るルール（`code/diverged-copy`・`tests/scope-shrunk`・`tests/purity-lost`）は並べず、その ID を出力に挙げます。ゲートは、作業ツリーの `.hadome.yml` に同じ `id` と同じ `run` で書いてあるものだけを走らせます。終了コードは違反があっても `0` です。
+- `hadome check --existing` は、いつもの出力に既存のルール違反を足します。`json` では `existing`、`text` では要約の前の節に並びます。終了コードは変わらず、付けないときの出力は今までと同じです。
+
 ## 0.13.0 - 2026-12-01
 
 ### 検出が増える変更
