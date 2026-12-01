@@ -15,6 +15,30 @@ hadome の利用者に見える変更を、バージョンごとに書きます�
 
 https://github.com/rerorets/hadome/releases
 
+## 0.13.0 - 2026-12-01
+
+### 検出が増える変更
+
+- Go で `hadome mutate` が、どのテストも通ってしまうミュータントを、時間切れで捕まえたと数えることがありました。壊す前の1回で Go のテストのキャッシュが効いてしまい、時間の上限が短くなりすぎていたためです。これからは、こうしたミュータントは `mutation/survived` として出ます。
+- テストが子プロセスでリポジトリの言語のプログラムを動かし（`execFileSync('node', [...])`・`subprocess.run([sys.executable, ...])`・`go run` など）、渡すものがリテラルでないか、どのファイルにも当たらないか、複数のファイルに当たるときは、何を呼ぶのか分からない呼び出しとして数えます。こうした呼び出しが増えると、`tests/target-unknown` として確認（exit 3）に回ります。
+- 製品コードを何も呼ばないと分かるようになったテスト（ソースを文字列として読むだけのテストなど）は、`tests/target-unknown` ではなく `tests/guards-nothing` として出ます。
+
+### 誤検知・漏れの修正
+
+- テストが本体の外に書いたものを通して呼ぶ製品コードを、そのテストの呼び出しとして数えます。どの言語でも同じ決まりです。これまでは数えていなかったので、`tests/guards-nothing` や `tests/target-unknown` が出ていました。数えるのは次の形です。
+  - ファイルの先頭に書いた値。製品の関数の別名（`make = Store.make`）、関数の並び（`FNS = [append, remove]`）、製品コードを呼んで作った値（`shared = create_store()`）
+  - パラメータ化したテストの表（`it.each`、`pytest.mark.parametrize`、Go のテーブル駆動テスト、rstest の `#[case]`、JUnit の `@MethodSource`）の行の中の呼び出し。関数を持つパラメータを呼ぶと、すべての行の関数を呼んだと数えます
+  - あとから読み込むモジュール（`beforeAll` の中の `await import('./agg')`、`importlib`）
+  - 子プロセスで動かすリポジトリのプログラム（`execFileSync('node', ['scripts/build.mjs'])`、`subprocess.run([sys.executable, 'x.py'])`、`go run ./cmd/x`、`java`、Cargo のバイナリ）。そのプログラムのエントリーポイントを呼んだと数えます。`rules.tests.hazards` に書いた呼び出し（`execSync`・`subprocess.run` など）なら、hazard としても数えます
+  - `with … as` や Kotlin の `use`・`let`・`also` で受け取った値。元の値の種類を引き継ぎます
+- アプリケーションを外から動かすテスト（Playwright の `browser` や独自の fixture、`ASGITransport(app=…)`、`TestClient(app)`、REST Assured、playwright-go、chromedp）を、`tests/guards-nothing` として出しません。どの関数を守っているかには数えません。
+- TypeScript で、`describe` の中で外の変数に読み込んだモジュール（`const { add } = require('./calc')`）を、それを使うテストの本体の指紋に含めます。読み込むものだけが違うテストを、`tests/duplicate` が写しとして出さなくなりました。
+- Rust の `#[case(vec![append, remove])]` で、最後の要素も読みます。
+
+### その他
+
+- `hadome mutate` は、`{packages}` を使うとき、壊した関数のパッケージのテストを先に流し、それが通ったときだけ届くパッケージのテストをまとめて流します。hadome 自身の 64 件のミュータントで、かかる時間が 2585 秒から 376 秒になりました。
+
 ## 0.12.1 - 2026-11-26
 
 ### その他
