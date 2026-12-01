@@ -269,6 +269,7 @@ Every rule reports why it matters and how to fix it. The rules are specified in 
 | Before a push | `hadome check --head HEAD` (as a pre-push hook) | A readable list |
 | CI on every pull request | `hadome check --base origin/main` | An exit code and a summary to post as a comment |
 | Before finishing a change (locally) | `hadome mutate` | The breaks no test noticed |
+| Seeing the existing findings | `hadome inspect` (all of one version), `hadome check --existing` (beside a check's verdict) | A list of findings; the exit code does not change |
 
 | Exit code | Meaning |
 |---|---|

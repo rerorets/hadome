@@ -17,7 +17,7 @@ hadome check --format json
 
 Each regression carries `rule`, `file`, `line`, `message`, `why` and `fix`. `fix` is the smallest change that resolves it. When `.hadome.yml` has `messages: ja`, or `--lang ja` is given, the values of `message`, `why` and `fix` are in Japanese; the keys, `rule` and the exit code stay the same. To learn about the rule itself, run `hadome explain <rule>` (for example `hadome explain tests/no-sleep`). `candidates` lists invariant candidates the change adds; they never change the exit code (see "Invariant candidates" below). With a call diagram (`rules.deps.calls`), `unfollowed` lists the units where calls on values of unknown type grew; it never changes the exit code either, and a type annotation makes those calls followable. In a change that adds `.hadome.yml` for the first time, `introduced` lists the settings that differ from the built-in ones. Such a change introduces hadome, so loosening a setting there does not return `3`; this list does not change the exit code either. Include it in what you report to the person.
 
-Only regressions fail. A finding that was already on the base branch is counted in `untouched` and never blocks; you do not need to fix it, and fixing it is a separate change.
+Only regressions fail. A finding that was already on the base branch is counted in `untouched` and never blocks; you do not need to fix it, and fixing it is a separate change. To see what they are, run `hadome check --existing`: they are listed in `existing`, and the exit code does not change. `hadome inspect` lists every finding in one version.
 
 Proved by: `hadome check` exits `0`.
 

@@ -277,6 +277,7 @@ This repository uses hadome to stop regressions in code and tests.
 | pushの前 | `hadome check --head HEAD`（pushの前のフックとして） | 読みやすい一覧 |
 | プルリクエストごとのCI | `hadome check --base origin/main` | 終了コードと、コメントに貼れる要約 |
 | 変更を仕上げる前（手元） | `hadome mutate` | テストが気づかなかったミュータントの一覧 |
+| 既存のルール違反を見るとき | `hadome inspect`（1つのバージョンの全部）、`hadome check --existing`（変更の判定に添えて） | ルール違反の一覧。終了コードは変わらない |
 
 | 終了コード | 意味 |
 |---|---|

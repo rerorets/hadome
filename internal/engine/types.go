@@ -211,6 +211,10 @@ type Report struct {
 	// hadome by adding .hadome.yml. It is information only and never changes the exit code.
 	Introduced []config.Change
 	Untouched  int
+	// Existing are the head findings that match base: the findings Untouched counts. Check always
+	// sets it, empty when there are none; the writers leave it out when it is nil, which is how
+	// hadome check without --existing keeps its output. It never changes the exit code.
+	Existing []Finding
 	// Messages is the language of wording that head's configuration asks for (`messages`).
 	Messages string
 }

@@ -293,6 +293,9 @@ func known(s facts.Symbol) string {
 type divergedCopy struct{}
 
 func (divergedCopy) ID() string { return "code/diverged-copy" }
+
+// ChangeOnly marks the rule as one that finds a change, so hadome inspect does not list it.
+func (divergedCopy) ChangeOnly() {}
 func (divergedCopy) Cases() []engine.Case {
 	return append(divergedCopyCases(), languageDivergedCopyCases...)
 }

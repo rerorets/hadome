@@ -25,6 +25,7 @@ type jsonReport struct {
 	Unfollowed    []Unfollowed    `json:"unfollowed"`
 	Introduced    []config.Change `json:"introduced"`
 	Untouched     int             `json:"untouched"`
+	Existing      *[]jsonFinding  `json:"existing,omitempty"`
 	ExitCode      int             `json:"exit_code"`
 }
 
@@ -67,6 +68,10 @@ func WriteJSON(w io.Writer, r Report, lang string) error {
 	if out.Introduced = r.Introduced; out.Introduced == nil {
 		out.Introduced = []config.Change{}
 	}
+	if r.Existing != nil {
+		existing := jsonFindings(r.Existing, lang)
+		out.Existing = &existing
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(out)
@@ -78,6 +83,7 @@ var (
 	candidatesHeading = T("Invariant candidates this change adds (information only; propose them to a person, `hadome suggest` prints them as configuration):")
 	unfollowedHeading = T("Calls on values of unknown type grew (information only; a type annotation makes them followable):")
 	introducedHeading = T("Settings this change introduces with .hadome.yml (information only; base has no configuration, so nothing counts as loosening):")
+	existingHeading   = T("Existing findings, already on base (not blocking):")
 )
 
 // WriteText writes the report for people, with the findings' wording and the summary in lang.
@@ -110,6 +116,12 @@ func WriteText(w io.Writer, r Report, lang string) {
 		fmt.Fprintln(w, introducedHeading.In(lang))
 		for _, c := range r.Introduced {
 			fmt.Fprintf(w, "  %s  %s  %s\n", plain(c.Key), location(c.File, c.Line), changed(c))
+		}
+	}
+	if len(r.Existing) > 0 {
+		fmt.Fprintln(w, existingHeading.In(lang))
+		for _, f := range r.Existing {
+			fmt.Fprintf(w, "  %-28s %s\n    %s\n", plain(f.Rule), plain(f.Message.In(lang)), location(f.File, f.Line))
 		}
 	}
 	fmt.Fprintln(w, summary(r).In(lang))
