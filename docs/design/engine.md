@@ -112,10 +112,41 @@ The engine never assumes git. A **source** provides the two versions.
 
 | Source | Base | Head |
 |---|---|---|
-| `git` (default) | A revision (`--base`); `origin/main` when omitted, else `main` | A revision (`--head`); the working tree when omitted |
+| `git` (default) | A revision (`--base`); when omitted, where head branched off the default branch ("The default base" below) | A revision (`--head`); the working tree when omitted |
 | `dir` | A directory (`--base-dir`) | A directory (`--head-dir`) |
 
 Giving both revisions and directories leaves it undecided which to compare, so the check stops with exit code `2`.
+
+### The default base
+
+Without `--base`, base is where head branched off the default branch (`git merge-base`), the same idea as `git diff origin/main...HEAD` with three dots.
+
+**Finding the default branch**: the first of these that exists.
+
+1. `origin/HEAD`, the remote's default branch, which `git clone` sets. A repository whose default branch on GitHub is `develop` gets it with nothing to configure
+2. `origin/main`
+3. `origin/master`
+4. `main`
+5. `master`
+
+**Why the branch point**: compared with the tip of the default branch, the changes others merged into it later would count as part of this change. For example, after a fetch moves `origin/main` while the branch has not caught up, a test someone else added looks removed by this change, and `tests/scope-shrunk` appears. Compared with the branch point, only what this branch changed is compared, whether or not it was fetched, and without the network.
+
+- With `--head REV`, it is where `REV` branched off the default branch
+- When they share no ancestor (unrelated histories), the tip of the default branch is base
+- When none is found, base is `HEAD`, and standard error says so, so that it is noticed that only uncommitted changes are compared
+- With `--base`, base is that revision itself, not a branch point, so that a use such as `--base HEAD~1`, comparing with one point, keeps its meaning
+- No `.hadome.yml` setting names the default branch. A change could rewrite it to compare with itself, so that nothing gets worse
+
+### Where it runs
+
+Inside a git repository, the commands that read the working tree must run at its root. Run anywhere else, they stop with exit code `2` and name the root on standard error.
+
+- **Commands**: `check`, `mutate` and `inspect` (each when reading a git revision or the working tree), `self-test`, `config check`, `suggest`, `init`
+- **Why stop**: run below the root, they read only that folder and not the root's `.hadome.yml`, compare a narrow tree with the built-in settings, and say exit code `0` without a word. For example, `check` run in hadome's own `internal/engine` counted 56 existing findings instead of the 17 at the root, and exited `0`
+- **Why not move to the root**: walking up may check more than the person meant. For example, someone who keeps their home directory in git and runs it in an untracked folder would check the whole home directory
+- **Telling the root**: by whether `git rev-parse --show-prefix` is empty, never by comparing path strings, so that symbolic links (macOS's `/tmp` and `/private/tmp`) and case-insensitive file systems cannot confuse it. In a worktree or a submodule it is empty at that tree's root
+- **Outside git**: `self-test`, `config check`, `suggest` and `init` run in the current directory, as before. `check`, `mutate` and `inspect` reading git already stop with exit code `2`, since git finds no repository
+- **Given directories (`--base-dir`, `--head-dir`, `--dir`)**: they do not stop. The directories given decide the trees read, not the current directory
 
 The `git` source does not read a submodule as files of this repository, in a revision or in the working tree alike: its content belongs to another repository.
 
@@ -511,6 +542,7 @@ The engine loads the configuration of both versions before analysing anything. A
 8. The gates `check` runs are only those base's configuration declares with the same `id` and the same `run`
 9. The gates `inspect` runs are only those the working tree's configuration declares with the same `id` and the same `run`. The rules and gates not listed are always named in the output
 10. Existing findings never change the exit code of `inspect` or of `check --existing`
+11. Run inside a git repository but not at its root, a command that reads the working tree gives no result and stops with exit code `2`
 
 ## Deliberately left out
 

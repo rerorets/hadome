@@ -24,6 +24,9 @@ import (
 // suggestCmd prints the working tree's invariant candidates as configuration to paste, or, with
 // diagram or calls, a draft of that diagram.
 func suggestCmd(args []string, stdout, stderr io.Writer) int {
+	if !atRoot(stderr) {
+		return engine.ExitConfig
+	}
 	if len(args) > 0 && (args[0] == "diagram" || args[0] == "calls") {
 		return draftCmd(args[0], args[1:], stdout, stderr)
 	}
@@ -152,6 +155,9 @@ func mutationComment(tree fs.FS, langs []string) string {
 func initCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 0 {
 		fmt.Fprint(stderr, usage)
+		return engine.ExitConfig
+	}
+	if !atRoot(stderr) {
 		return engine.ExitConfig
 	}
 	if _, err := os.Lstat(config.FileName); !errors.Is(err, fs.ErrNotExist) {

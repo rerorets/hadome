@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"runtime/debug"
 	"strings"
 
@@ -191,22 +190,40 @@ func pickSource(base, head, baseDir, headDir string, stderr io.Writer) (engine.S
 	case baseDir != "" || headDir != "":
 		return source.Dirs{BaseDir: baseDir, HeadDir: headDir}, true
 	}
-	if base == "" {
-		base = defaultBase()
+	if !atRoot(stderr) {
+		return nil, false
 	}
-	return source.Git{Root: ".", BaseRev: base, HeadRev: head}, true
+	g := source.Git{Root: ".", BaseRev: base, HeadRev: head}
+	if base == "" {
+		rev, branch, err := g.DefaultBase(head)
+		if err != nil {
+			fmt.Fprintln(stderr, "hadome: could not find the default base:", err)
+			return nil, false
+		}
+		if branch == "" {
+			fmt.Fprintln(stderr, "hadome: no default branch (origin/HEAD, origin/main, origin/master, main, master), so the change is compared with HEAD: only what is not committed yet")
+		}
+		g.BaseRev = rev
+	}
+	return g, true
 }
 
-func defaultBase() string {
-	for _, rev := range []string{"origin/main", "main"} {
-		if exec.Command("git", "rev-parse", "--verify", "--quiet", rev).Run() == nil {
-			return rev
-		}
+// atRoot reports whether hadome may read the working tree here: at the root of the git repository,
+// or outside any. Below the root it would read only that folder, without the root's .hadome.yml,
+// and pass a narrow check without a word; it says where to run instead, and returns false.
+func atRoot(stderr io.Writer) bool {
+	top, prefix, inRepo := source.Git{Root: "."}.Where()
+	if !inRepo || prefix == "" {
+		return true
 	}
-	return "HEAD"
+	fmt.Fprintf(stderr, "hadome: run hadome from the repository root, %s (it was run in %s)\n", top, strings.TrimSuffix(prefix, "/"))
+	return false
 }
 
 func selfTest(stdout, stderr io.Writer) int {
+	if !atRoot(stderr) {
+		return engine.ExitConfig
+	}
 	e := newEngine()
 	c, err := config.Load(source.Tree("."), ".")
 	if err != nil {
