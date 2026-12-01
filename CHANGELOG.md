@@ -15,6 +15,30 @@ Changes up to 0.4.0 are in the GitHub releases.
 
 https://github.com/rerorets/hadome/releases
 
+## 0.13.0 - 2026-12-01
+
+### Finds more
+
+- In Go, `hadome mutate` could count a mutant that every test passes as caught by a timeout. The run before breaking hit Go's test cache, so the time limit came out too short. Such a mutant is now reported as `mutation/survived`.
+- When a test runs a program of the repository's language in a child process (`execFileSync('node', [...])`, `subprocess.run([sys.executable, ...])`, `go run` and the like) and what it gives is not a literal, matches no file or matches several, the call counts as one whose target is unknown. When such calls increase, the change goes to review as `tests/target-unknown` (exit 3).
+- A test that hadome can now tell calls no product code (such as one that only reads source files as strings) is reported as `tests/guards-nothing` instead of `tests/target-unknown`.
+
+### Fewer false findings and misses
+
+- Product code a test calls through something written outside its body counts as the test's call, by the same rules in every language. Before, it did not count, so `tests/guards-nothing` or `tests/target-unknown` appeared. These forms count:
+  - Values at the top of the file: an alias of a product function (`make = Store.make`), a list of functions (`FNS = [append, remove]`), a value built by calling product code (`shared = create_store()`)
+  - Calls in the rows of a parameterized table (`it.each`, `pytest.mark.parametrize`, Go table-driven tests, rstest `#[case]`, JUnit `@MethodSource`). Calling a parameter that holds functions counts as calling every row's function
+  - Modules loaded later (`await import('./agg')` in `beforeAll`, `importlib`)
+  - Programs of the repository run in a child process (`execFileSync('node', ['scripts/build.mjs'])`, `subprocess.run([sys.executable, 'x.py'])`, `go run ./cmd/x`, `java`, Cargo binaries). They count as a call of the program's entry point. A call listed in `rules.tests.hazards` (`execSync`, `subprocess.run` and the like) counts as the hazard too
+  - Values bound by `with … as` and Kotlin's `use`, `let` and `also`, which keep the kind of what they came from
+- A test that drives the application from outside (Playwright's `browser` and custom fixtures, `ASGITransport(app=…)`, `TestClient(app)`, REST Assured, playwright-go, chromedp) is not reported as `tests/guards-nothing`. It does not count as guarding any function.
+- In TypeScript, a module loaded into an outer variable in a `describe` block (`const { add } = require('./calc')`) is part of the body fingerprint of the tests that use it. Tests that differ only in what they load are no longer reported as copies by `tests/duplicate`.
+- Rust's `#[case(vec![append, remove])]` reads the last element too.
+
+### Other
+
+- With `{packages}`, `hadome mutate` runs the tests of the broken function's package first, and the tests of all reaching packages only when those pass. On hadome's own 64 mutants, the run went from 2585 s to 376 s.
+
 ## 0.12.1 - 2026-11-26
 
 ### Other
