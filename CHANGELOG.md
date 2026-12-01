@@ -15,6 +15,13 @@ Changes up to 0.4.0 are in the GitHub releases.
 
 https://github.com/rerorets/hadome/releases
 
+## 0.13.1 - 2026-12-01
+
+### Other
+
+- New command `hadome inspect` lists every finding in one version, without comparing with base. It lists the working tree by default, a revision with `--rev REV` and a directory with `--dir DIR`. The exceptions are listed apart, with their reasons. Rules that find a change (`code/diverged-copy`, `tests/scope-shrunk`, `tests/purity-lost`) are not listed, and are named in the output. Gates run only when the working tree's `.hadome.yml` declares them with the same `id` and `run`. The exit code is `0` even when there are findings.
+- `hadome check --existing` adds the existing findings to the usual output: `existing` in `json`, a section before the summary in `text`. The exit code does not change, and without the flag the output is as before.
+
 ## 0.13.0 - 2026-12-01
 
 ### Finds more
