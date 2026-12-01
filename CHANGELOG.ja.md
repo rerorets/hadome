@@ -15,6 +15,13 @@ hadome の利用者に見える変更を、バージョンごとに書きます�
 
 https://github.com/rerorets/hadome/releases
 
+## 0.13.2 - 2026-12-01
+
+### その他
+
+- `--base` を省いたときの base を、既定のブランチの先頭ではなく、そこから分かれた点（`git merge-base`）にしました。既定のブランチは `origin/HEAD`・`origin/main`・`origin/master`・`main`・`master` の順に探します。これまでは `origin/main` か `main` しか探さなかったので、既定のブランチが `master` や `develop` のリポジトリでは `HEAD` と比べ、コミットしていない変更しか見ていませんでした。また、fetch したあとにほかの人が既定のブランチに入れた変更まで、この変更の差分に入っていました。どれも見つからないときは `HEAD` と比べ、そのことを標準エラーに出します。
+- `check`・`mutate`・`inspect`・`self-test`・`config check`・`suggest`・`init` を、git のリポジトリのルート以外で実行すると、終了コード `2` で止まり、ルートのパスを出します。これまでは、そのフォルダの中だけをルートの `.hadome.yml` なしで検査し、終了コード `0` を返していました。`--dir`・`--base-dir`・`--head-dir` を渡したときと、git の外で実行したときは、今までどおりです。
+
 ## 0.13.1 - 2026-12-01
 
 ### その他

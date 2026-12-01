@@ -15,6 +15,13 @@ Changes up to 0.4.0 are in the GitHub releases.
 
 https://github.com/rerorets/hadome/releases
 
+## 0.13.2 - 2026-12-01
+
+### Other
+
+- Without `--base`, base is where the change branched off the default branch (`git merge-base`), not that branch's tip. The default branch is the first of `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master`. Before, only `origin/main` and `main` were tried, so a repository whose default branch is `master` or `develop` was compared with `HEAD`, which checks only uncommitted changes; and after a fetch, what others merged into the default branch counted as part of the change. When none is found, base is `HEAD`, and standard error says so.
+- `check`, `mutate`, `inspect`, `self-test`, `config check`, `suggest` and `init` stop with exit code `2` below the root of a git repository and name the root. Before, they checked that folder alone, without the root's `.hadome.yml`, and exited `0`. Given `--dir`, `--base-dir` or `--head-dir`, or run outside git, they work as before.
+
 ## 0.13.1 - 2026-12-01
 
 ### Other
