@@ -117,3 +117,130 @@ func TestMutateWithoutConfigurationSaysWhatToAdd(t *testing.T) {
 		t.Fatalf("got exit %d: %s", code, errOut.String())
 	}
 }
+
+// viewpoint: external contract
+// target: hadome check --existing (command line)
+// --existing adds the findings already on base and changes nothing else: without it the JSON has
+// no existing key, and the exit code is the same either way.
+func TestCheckExistingAddsTheFindingsOnBase(t *testing.T) {
+	base := writeTree(t, project("\t_ = time.Now()\n"))
+	head := writeTree(t, project("\t_ = time.Now()\n"))
+	for _, existing := range []bool{false, true} {
+		args := []string{"check", "--base-dir", base, "--head-dir", head, "--format", "json"}
+		if existing {
+			args = append(args, "--existing")
+		}
+		var out, errOut bytes.Buffer
+		if code := run(args, &out, &errOut); code != 0 {
+			t.Fatalf("existing=%v: want exit 0, got %d\n%s%s", existing, code, out.String(), errOut.String())
+		}
+		var r struct {
+			Existing *[]struct{ Rule, File string } `json:"existing"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case !existing && r.Existing != nil:
+			t.Errorf("without --existing there is no existing key, got %s", out.String())
+		case existing && (r.Existing == nil || !hasRuleIn(*r.Existing, "tests/no-clock")):
+			t.Errorf("with --existing the no-clock finding is listed, got %s", out.String())
+		}
+	}
+}
+
+// viewpoint: external contract
+// target: hadome inspect (command line)
+// inspect lists the findings of a directory and exits 0 though there are some; given a revision and
+// a directory together, it stops with 2.
+func TestInspectListsADirectory(t *testing.T) {
+	dir := writeTree(t, project("\t_ = time.Now()\n"))
+	var out, errOut bytes.Buffer
+	if code := run([]string{"inspect", "--dir", dir, "--format", "json"}, &out, &errOut); code != 0 {
+		t.Fatalf("want exit 0, got %d\n%s%s", code, out.String(), errOut.String())
+	}
+	var l struct {
+		Findings []struct{ Rule, File string } `json:"findings"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &l); err != nil {
+		t.Fatal(err)
+	}
+	if !hasRuleIn(l.Findings, "tests/no-clock") {
+		t.Errorf("want the no-clock finding listed, got %s", out.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"inspect", "--dir", dir, "--rev", "HEAD"}, &out, &errOut); code != 2 {
+		t.Errorf("want exit 2 for a revision and a directory together, got %d", code)
+	}
+}
+
+func hasRuleIn(fs []struct{ Rule, File string }, rule string) bool {
+	for _, f := range fs {
+		if f.Rule == rule {
+			return true
+		}
+	}
+	return false
+}
+
+// failingWriter refuses every write, as a closed pipe does.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+// viewpoint: boundaries and errors
+// target: hadome inspect (command line)
+// inspect stops with 2, and says why on standard error, whenever it cannot list: a bad flag or
+// language, a revision and a directory together, a directory it cannot read, a configuration it
+// cannot load, or output it cannot write. Text is the default format, and --lang picks its language.
+func TestInspectThatCannotListSaysWhy(t *testing.T) {
+	good := writeTree(t, project("\t_ = time.Now()\n"))
+	bad := writeTree(t, map[string]string{".hadome.yml": "schema: 1\nrules: [\n"})
+	cases := []struct {
+		name string
+		args []string
+		say  string
+	}{
+		{"unknown flag", []string{"--no-such-flag"}, "no-such-flag"},
+		{"unknown language", []string{"--dir", good, "--lang", "fr"}, "fr"},
+		{"revision and directory", []string{"--dir", good, "--rev", "HEAD"}, "not both"},
+		{"missing directory", []string{"--dir", filepath.Join(good, "missing")}, "could not read the version to list"},
+		{"broken configuration", []string{"--dir", bad}, "the findings could not be listed"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			if code := run(append([]string{"inspect"}, c.args...), &out, &errOut); code != 2 {
+				t.Fatalf("want exit 2, got %d\n%s", code, out.String())
+			}
+			if !strings.Contains(errOut.String(), c.say) {
+				t.Errorf("want %q on standard error, got %q", c.say, errOut.String())
+			}
+		})
+	}
+	var errOut bytes.Buffer
+	if code := run([]string{"inspect", "--dir", good, "--format", "json"}, failingWriter{}, &errOut); code != 2 {
+		t.Errorf("output that cannot be written stops with 2, got %d", code)
+	}
+	var out bytes.Buffer
+	if code := run([]string{"inspect", "--dir", good, "--lang", "ja"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "ルール違反 ") {
+		t.Errorf("want the Japanese text listing with exit 0, got %d %q", code, out.String())
+	}
+}
+
+// viewpoint: boundaries and errors
+// target: hadome inspect (command line)
+// The working tree's configuration decides which gates run, so inspect stops with 2 when it cannot
+// load it, whatever version it lists.
+func TestInspectNeedsAWorkingTreeConfigurationItCanLoad(t *testing.T) {
+	good := writeTree(t, project(""))
+	t.Chdir(writeTree(t, map[string]string{".hadome.yml": "schema: 1\nrules: [\n"}))
+	var out, errOut bytes.Buffer
+	if code := run([]string{"inspect", "--dir", good}, &out, &errOut); code != 2 {
+		t.Fatalf("want exit 2, got %d\n%s", code, out.String())
+	}
+	if !strings.Contains(errOut.String(), "configuration of the working tree") {
+		t.Errorf("want the reason on standard error, got %q", errOut.String())
+	}
+}

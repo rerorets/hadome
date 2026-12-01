@@ -40,6 +40,7 @@ type side struct {
 	input    Input
 	findings []Finding
 	markers  []Marker
+	used     []Marker // the markers that suppress a finding
 	items    map[string][]Item
 }
 
@@ -75,7 +76,8 @@ func (e *Engine) Check(src Source) (Report, error) {
 		return Report{}, err
 	}
 	r := Report{Messages: headCfg.Messages}
-	r.Untouched = compareFindings(&r, base.findings, head.findings, renames)
+	r.Existing = compareFindings(&r, base.findings, head.findings, renames)
+	r.Untouched = len(r.Existing)
 	r.NewExceptions = newMarkers(base.markers, head.markers, renames)
 	if introduces(baseCfg, headCfg) {
 		r.Introduced = config.Diff(baseCfg, headCfg)
@@ -193,9 +195,9 @@ func (e *Engine) side(v Version, a *facts.Analysis, c config.Config, rules ruleS
 	}
 	markers, bad := parseMarkers(e.ownComments(a.Comments, rules.held), known)
 	markTop(markers, a.Comments, v.FS)
-	kept, unused := suppress(raw, markers)
+	kept, unused, used := suppress(raw, markers)
 	s.findings = append(append(kept, bad...), unused...)
-	s.markers = markers
+	s.markers, s.used = markers, used
 	return s, nil
 }
 
@@ -203,22 +205,22 @@ func fingerprint(f Finding, path string) string {
 	return f.Rule + "\x00" + path + "\x00" + f.Anchor
 }
 
-// compareFindings adds head findings without a match in base to the report and returns how many
-// head findings matched base. Colliding fingerprints are matched by count. A match whose Value grew
+// compareFindings adds head findings without a match in base to the report and returns the head
+// findings that matched base. Colliding fingerprints are matched by count. A match whose Value grew
 // is a regression too: the violation got worse.
-func compareFindings(r *Report, base, head []Finding, renames map[string]string) int {
+func compareFindings(r *Report, base, head []Finding, renames map[string]string) []Finding {
 	values := map[string][]int{}
 	for _, f := range base {
 		k := fingerprint(f, renamed(f.File, renames))
 		values[k] = append(values[k], f.Value)
 	}
-	untouched := 0
+	existing := []Finding{}
 	sortFindings(head)
 	for _, f := range head {
 		k := fingerprint(f, f.File)
 		if i, ok := bestMatch(values[k], f.Value); ok {
 			values[k] = append(values[k][:i], values[k][i+1:]...)
-			untouched++
+			existing = append(existing, f)
 			continue
 		}
 		if len(values[k]) > 0 { // the violation exists in base but grew: it used up the closest one
@@ -233,7 +235,7 @@ func compareFindings(r *Report, base, head []Finding, renames map[string]string)
 			r.Regressions = append(r.Regressions, f)
 		}
 	}
-	return untouched
+	return existing
 }
 
 // bestMatch returns the smallest base value that is at least v, so that each head finding takes

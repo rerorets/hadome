@@ -59,6 +59,25 @@ func newEngine() *engine.Engine {
 		Elsewhere: func(rule string) bool { return rule == mutation.RuleID }}
 }
 
+// newEngineWithGates returns the engine with the product-specific gates of the configuration it is
+// given, and a function that removes the gates' copies once the run is over.
+func newEngineWithGates(stderr io.Writer) (*engine.Engine, func()) {
+	e := newEngine()
+	var copies []io.Closer
+	e.ConfigRules = func(c config.Config) ([]engine.Rule, error) {
+		rules, closer, err := gate.Rules(c, ".", stderr)
+		if closer != nil {
+			copies = append(copies, closer)
+		}
+		return rules, err
+	}
+	return e, func() {
+		for _, c := range copies {
+			_ = c.Close()
+		}
+	}
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
@@ -69,6 +88,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return check(args[1:], stdout, stderr)
 	case "mutate":
 		return mutate(args[1:], stdout, stderr)
+	case "inspect":
+		return inspect(args[1:], stdout, stderr)
 	case "self-test":
 		return selfTest(stdout, stderr)
 	case "config":
@@ -128,6 +149,7 @@ func check(args []string, stdout, stderr io.Writer) int {
 	baseDir := fl.String("base-dir", "", "compare two directories instead of git: base directory")
 	headDir := fl.String("head-dir", "", "compare two directories instead of git: head directory")
 	lang := fl.String("lang", "", "language of the findings' wording and the summary: en or ja (default: messages in .hadome.yml, else en)")
+	existing := fl.Bool("existing", false, "also list the findings already on base; the exit code does not change")
 	if err := fl.Parse(args); err != nil || (*lang != "" && !validLang(*lang, stderr)) {
 		return engine.ExitConfig
 	}
@@ -135,24 +157,15 @@ func check(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return engine.ExitConfig
 	}
-	e := newEngine()
-	var copies []io.Closer
-	defer func() {
-		for _, c := range copies {
-			_ = c.Close()
-		}
-	}()
-	e.ConfigRules = func(c config.Config) ([]engine.Rule, error) {
-		rules, closer, err := gate.Rules(c, ".", stderr)
-		if closer != nil {
-			copies = append(copies, closer)
-		}
-		return rules, err
-	}
+	e, closeGates := newEngineWithGates(stderr)
+	defer closeGates()
 	r, err := e.Check(src)
 	if err != nil {
 		fmt.Fprintln(stderr, "hadome: the check could not run, so it does not pass:", err)
 		return engine.ExitConfig
+	}
+	if !*existing {
+		r.Existing = nil
 	}
 	return writeReport(stdout, r, *format, pickLang(*lang, r.Messages))
 }

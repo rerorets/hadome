@@ -210,9 +210,17 @@ var Japanese = map[string]string{
 	"correct the label to the unit's directory, or to %s to take in the units under it; remove the node; or mark a box not created yet as planned":             "ラベルをユニットのディレクトリに直すか、ノードを消す。配下のユニットをまとめて1つの箱にするなら %s と書く。まだ作っていない箱なら、クラス planned を付ける",
 	"Invariant candidates this change adds (information only; propose them to a person, `hadome suggest` prints them as configuration):":                       "この変更で増えた不変条件の候補（知らせるだけ。人に提案する。`hadome suggest` が設定の形で出す）:",
 	"Settings this change introduces with .hadome.yml (information only; base has no configuration, so nothing counts as loosening):":                          "この変更が .hadome.yml で入れる設定（知らせるだけ。base に設定が無いので、緩めることには数えない）:",
-	"the diagram's node %s is planned, but %s already holds a unit":                                                                                            "図のノード %s は予定の箱だが、%s にはもうユニットがある",
-	"a planned box whose package exists tells readers it is still to be written":                                                                               "パッケージがあるのに予定の箱のままだと、まだ書かれていないと読み手に伝わってしまう",
-	"remove the class planned from node %s": "ノード %s からクラス planned を外す",
+	"Existing findings, already on base (not blocking):":                                                                                                       "既存のルール違反（base にもあったもの。止めない）:",
+
+	// hadome inspect.
+	"Exceptions that suppress a finding:":                               "ルール違反を抑えている例外:",
+	"Not listed, since they find a change and one version has none: %s": "変更を見るルールで、1つのバージョンには変更が無いので並べていない: %s",
+	"Gates not listed, since the working tree's .hadome.yml does not declare them with the same command, or they return items rather than findings: %s": "作業ツリーの .hadome.yml に同じコマンドで書かれていないか、違反ではなく項目を返すので、並べていないゲート: %s",
+	"No findings.":       "ルール違反なし。",
+	"%d finding(s): %s.": "ルール違反 %d 件: %s。",
+	"the diagram's node %s is planned, but %s already holds a unit":              "図のノード %s は予定の箱だが、%s にはもうユニットがある",
+	"a planned box whose package exists tells readers it is still to be written": "パッケージがあるのに予定の箱のままだと、まだ書かれていないと読み手に伝わってしまう",
+	"remove the class planned from node %s":                                      "ノード %s からクラス planned を外す",
 
 	// code/.
 	"a value that belongs in configuration": "設定に置く値",

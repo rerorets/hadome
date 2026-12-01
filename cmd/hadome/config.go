@@ -16,9 +16,13 @@ import (
 )
 
 const usage = `usage:
-  hadome check [--base REV] [--head REV] [--format text|json] [--lang en|ja]
+  hadome check [--base REV] [--head REV] [--existing] [--format text|json] [--lang en|ja]
                                                     compare base (default: the base branch) with head
-                                                    (default: the working tree); exit 0, 1, 2 or 3
+                                                    (default: the working tree); exit 0, 1, 2 or 3;
+                                                    --existing also lists the findings already on base
+  hadome inspect [--rev REV | --dir DIR] [--format text|json] [--lang en|ja]
+                                                    list every finding in one version (default: the
+                                                    working tree) without comparing; exit 0 or 2
   hadome mutate [--base REV] [--head REV] [--format text|json] [--lang en|ja]
                                                     break the functions the change touched and fail when no
                                                     test notices (needs mutation.test); exit 0, 1, 2 or 3
@@ -37,7 +41,7 @@ const usage = `usage:
 
 --base-dir DIR --head-dir DIR, given to check or mutate in place of --base and --head, compare two
 directories instead of two git revisions.
---lang of check, mutate and explain picks the language of the findings, a rule's description and the
+--lang of check, mutate, inspect and explain picks the language of the findings, a rule's description and the
 summary; without it, messages in .hadome.yml decides, else en.
 `
 

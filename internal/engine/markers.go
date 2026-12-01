@@ -52,10 +52,10 @@ func parseMarkers(comments []facts.Comment, known map[string]bool) ([]Marker, []
 	return valid, bad
 }
 
-// suppress removes findings covered by a marker of the same rule and file, and reports markers that
-// cover nothing. A marker covers a finding on its own line or the next one; a whole-file finding is
-// covered only by a marker at the top of the file.
-func suppress(findings []Finding, markers []Marker) ([]Finding, []Finding) {
+// suppress removes findings covered by a marker of the same rule and file, reports markers that
+// cover nothing, and returns the markers that cover something. A marker covers a finding on its own
+// line or the next one; a whole-file finding is covered only by a marker at the top of the file.
+func suppress(findings []Finding, markers []Marker) ([]Finding, []Finding, []Marker) {
 	used := make([]bool, len(markers))
 	var kept []Finding
 	for _, f := range findings {
@@ -70,8 +70,11 @@ func suppress(findings []Finding, markers []Marker) ([]Finding, []Finding) {
 		}
 	}
 	var unused []Finding
+	var covering []Marker
 	for i, m := range markers {
-		if !used[i] {
+		if used[i] {
+			covering = append(covering, m)
+		} else {
 			unused = append(unused, Finding{
 				Rule: ruleMarkerUnused, File: m.File, Line: m.Line, Anchor: m.Rule + "|" + m.Reason,
 				Message: T("exception for %s suppresses nothing", m.Rule),
@@ -80,7 +83,7 @@ func suppress(findings []Finding, markers []Marker) ([]Finding, []Finding) {
 			})
 		}
 	}
-	return kept, unused
+	return kept, unused, covering
 }
 
 func covers(m Marker, f Finding) bool {

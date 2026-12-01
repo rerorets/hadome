@@ -12,6 +12,7 @@ It does:
 - Apply exceptions that carry a written reason
 - Produce a deterministic report and an exit code
 - Run every rule's self-test cases
+- Give the content of existing findings (`hadome check --existing`), and list the findings in one version without deciding anything (`hadome inspect`)
 
 It does not:
 
@@ -201,7 +202,7 @@ classDiagram
 | Format | For | Content |
 |---|---|---|
 | `text` | People | Regressions sorted by rule, then reviews and new exceptions, then invariant candidates, then the units where calls on values of unknown type grew, then, for a change that introduces hadome, the settings that differ from the built-in ones, then a one-line summary including how many existing findings were left untouched, when there are any |
-| `json` | Agents and CI | A versioned schema: regressions and reviews (rule, file, line, message, why it matters, how to fix, value), new exceptions with reasons, invariant candidates, the units where calls on values of unknown type grew (`unfollowed`, [rules-deps.md](rules-deps.md), "How it is reported"), for a change that introduces hadome the settings that differ from the built-in ones (`introduced`: key, file, line, the built-in value, the configured value, whether it is looser), the count of existing findings, the exit code |
+| `json` | Agents and CI | A versioned schema: regressions and reviews (rule, file, line, message, why it matters, how to fix, value), new exceptions with reasons, invariant candidates, the units where calls on values of unknown type grew (`unfollowed`, [rules-deps.md](rules-deps.md), "How it is reported"), for a change that introduces hadome the settings that differ from the built-in ones (`introduced`: key, file, line, the built-in value, the configured value, whether it is looser), the count of existing findings, with `--existing` the existing findings (`existing`, "[Seeing existing findings](#seeing-existing-findings)"), the exit code |
 
 The JSON schema has its own version number and changes only by adding fields.
 
@@ -237,6 +238,99 @@ The full protocol is in [external-gates.md](../external-gates.md). Any language 
 
 The engine itself never starts a process. `Engine.ConfigRules` builds extra rules from head's configuration; `cmd/hadome` sets it to the gate package's builder ([gates.md](gates.md)). The engine passes `ConfigRules` only the gates base's configuration declares with the same `id` and the same `run`; it builds no rule for any other gate, and reports it for review as `config/gate-not-run` (exit code `3`), so that whether a command may run is never decided by the configuration in the change ([gates.md](gates.md), "Which gates may run"). A rule that returns an error could not run, and the check stops with exit code `2`. A rule that implements `SelfTester` tests itself instead of providing cases. Every built-in rule implements `Describer`: `About` returns what it finds, why that matters, how to fix it, and the configuration keys that tune it. `hadome explain <rule id>` prints that with the names of the rule's self-test cases. A finding's `why` and `fix` use the same text as `About` wherever they do not depend on what was found, so the explanation and the output never disagree.
 
+## Seeing existing findings
+
+`check` decides whether anything got worse, so it gives existing findings only as a count (`untouched`). There are two ways to see what they are. They differ in what the findings are compared with, so they are kept apart.
+
+| Way | What it gives | Example |
+|---|---|---|
+| `hadome check --existing` | The findings on both base and head. Findings the change fixed or added are not in it | Reviewing a change, to see the findings already in the files it touched |
+| `hadome inspect` | Every finding in one version | In a repository that has just taken up hadome, deciding where to start fixing |
+
+### `check --existing`
+
+- The head findings matched with base go into the report's `Existing`. Today only their count goes into `Untouched`
+- The place is head's file and line. A finding that moved since base points where it is now
+- The exit code does not change. Existing findings are neither regressions nor reviews, as before
+- `json` gets `existing` only with the flag. Without it the output is as it is today
+- `text` gets a section of existing findings before the summary
+
+### `inspect`
+
+`hadome inspect` runs the rules on one version and lists the findings without deciding anything. It compares with no base, so it is a command of its own, not part of `check`.
+
+**The version listed**
+
+| Given | Lists | Example |
+|---|---|---|
+| Nothing (default) | The working tree | `hadome inspect` |
+| `--rev REV` | A git revision | `hadome inspect --rev origin/main` |
+| `--dir DIR` | A directory | `hadome inspect --dir ../product-a` |
+
+- Given both `--rev` and `--dir`, which to list is undecided, so it stops with exit code `2` (as in `check`'s "Sources")
+- The configuration is the listed version's own `.hadome.yml`. There is no base, so neither `config.ForBase` nor the limits on `extends` apply
+
+**The rules listed**
+
+Whether a rule is listed depends on what it finds. A rule that finds what is there is listed; a rule that finds that something changed is not, since one version holds no change.
+
+| Finds | Rules | Listed |
+|---|---|---|
+| What is there | `tests/*` (but the two below), `size/*`, `comments/*`, `deps/not-in-diagram`, `deps/diagram-stale`, `deps/layer`, `deps/call-not-in-diagram`, `code/config-literal`, `code/swallowed-error`, `unknown/*`, `engine/marker-*` | Yes |
+| The cycles and copies that are there | `deps/cycle`, `code/duplicate` | Yes, run with an empty version as base |
+| That one of two copies changed | `code/diverged-copy` | No |
+| That tests stopped calling code | `tests/scope-shrunk` | No |
+| That a unit stopped being pure | `tests/purity-lost` | No |
+| That the configuration was loosened, or a gate added or changed | `config/loosened`, `config/gate-not-run` | No |
+
+- A rule such as `code/config-literal`, where more than on base is a regression, itself returns the places in one version. The engine is what compares the counts, so listing gives every place there is
+- `deps/cycle` and `code/duplicate` use base only to leave out the pairs that were already there. With an empty version as base nothing is left out, so every pair there is comes out
+- The rules not listed are named in the output, so that the list is not taken for the result of every rule
+
+In terms of types, the engine calls `Find` of a `FindingRule`, and `FindAgainst` of a `BaseFindingRule` with an empty base and the listed version. It lists no `MeasureRule`. A `BaseFindingRule` that finds a change (`code/diverged-copy`) implements `ChangeOnly` to tell the engine so, and the engine does not list it. This keeps a table of rule names out of the engine.
+
+**Exceptions**
+
+- Exception markers apply as in `check`. A suppressed finding is not in the list of findings
+- The exceptions that suppress findings are listed separately, with their reasons. They are part of the inventory too; for example, to find exceptions whose reasons no longer hold
+- The exceptions come in the order of file and line. The adapter sorts the comments by path, so the engine does not sort them again
+
+**Gates**
+
+`inspect` runs the gates in the working tree's `.hadome.yml`. As with `hadome self-test`, the configuration checked out locally is taken as trusted by the person running hadome.
+
+`cmd/hadome` reads the working tree's configuration and passes it to `Inspect` as `trusted`. The engine splits the gates with the same `splitGates` as `check`, with `trusted` in place of base's configuration. Exception markers naming a rule not listed or a gate not run are left alone, as `check` does for `config/gate-not-run`: they suppress nothing here, so reporting them as `engine/marker-unused` would be wrong.
+
+| Version listed | Gates run |
+|---|---|
+| The working tree (default) | Every gate in the configuration |
+| `--rev`, `--dir` | Only the version's gates that the working tree's configuration declares with the same `id` and the same `run` |
+
+- Before running them, it runs the gates' self-tests once, as `check` does. If one fails, the gates' results are not used and it stops with exit code `2`
+- Only the results of gates that return findings are listed. A gate that returns items is not listed, like a measure rule
+- The gates not run are named in the output by `id`
+- Listing an unknown branch with `--rev` does not run the gates that branch added or whose `run` it changed
+
+**Exit code**
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Listed. `0` even when there are findings |
+| `2` | A configuration error, or a rule could not run |
+
+- Findings never make it `1`. It decides nothing, so it is not meant to fail CI; failing is `check`'s job
+- A finding with `Review` is listed like the others and marked `review`. It does not make the exit code `3`
+
+**Output**
+
+| Format | Content |
+|---|---|
+| `text` | Findings sorted by rule, then by file and line. Then the exceptions, the rules and gates not listed, and last a summary of counts per rule |
+| `json` | A schema apart from `check`'s (`inspect`'s `schema`): findings (rule, file, line, message, why it matters, how to fix, value, `review`), exceptions (rule, file, line, reason), the rules and gates not listed, counts per rule |
+
+- A finding's wording, `why` and `fix` are those of `check`, so that one finding is not worded differently by different commands
+- Escaping of unprintable characters in `text`, `--lang`, and deterministic ordering are as in `check`
+
 ## Types and interfaces
 
 ```mermaid
@@ -248,7 +342,14 @@ classDiagram
     +Candidates func(Input) []Candidate
     +ConfigRules func(c config.Config) ([]Rule, error)
     +Check(src Source) (Report, error)
+    +Inspect(v Version, trusted config.Config) (Listing, error)
     +SelfTest() []CaseResult
+  }
+  class Listing {
+    +Findings []Finding
+    +Exceptions []Marker
+    +SkippedRules []string
+    +SkippedGates []string
   }
   class Source {
     <<interface>>
@@ -306,6 +407,10 @@ classDiagram
     <<interface>>
     +FindAgainst(base Input, head Input) ([]Finding, error)
   }
+  class ChangeOnly {
+    <<interface>>
+    +ChangeOnly()
+  }
   class MeasureRule {
     <<interface>>
     +Measure(in Input) ([]Item, error)
@@ -348,6 +453,7 @@ classDiagram
     +NewExceptions []Marker
     +Candidates []Candidate
     +Untouched int
+    +Existing []Finding
     +ExitCode() int
   }
   class Case {
@@ -365,6 +471,7 @@ classDiagram
   Rule <|-- FindingRule
   Rule <|-- BaseFindingRule
   Rule <|-- MeasureRule
+  BaseFindingRule <|-- ChangeOnly
   MeasureRule <|-- LossExplainer
   FindingRule ..> Input
   BaseFindingRule ..> Input
@@ -373,6 +480,9 @@ classDiagram
   BaseFindingRule --> Finding
   MeasureRule --> Item
   Engine --> Report
+  Engine --> Listing
+  Listing --> Finding
+  Listing --> Marker
   Report --> Finding
   Report --> Marker
   Rule --> Case
@@ -399,6 +509,8 @@ The engine loads the configuration of both versions before analysing anything. A
 6. Every built-in rule has at least one self-test case, and all cases pass in a release. A gate is used by `check` only when its self-test passes
 7. In the `text` output, no value from the repository starts a new line or writes a control character
 8. The gates `check` runs are only those base's configuration declares with the same `id` and the same `run`
+9. The gates `inspect` runs are only those the working tree's configuration declares with the same `id` and the same `run`. The rules and gates not listed are always named in the output
+10. Existing findings never change the exit code of `inspect` or of `check --existing`
 
 ## Deliberately left out
 
@@ -407,3 +519,5 @@ The engine loads the configuration of both versions before analysing anything. A
 - Mutation-based scope (outside the engine)
 - Caching across runs, and parallel execution
 - Fixing findings automatically
+- Listing, in `inspect`, the rules that find a change. All of them look at a change; guessing one inside a single version would call something changed that did not change
+- Filtering in `inspect` (flags that pick rules or paths). Filtering the `json` with `jq` is enough

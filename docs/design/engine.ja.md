@@ -15,6 +15,7 @@
 - 理由が書かれた例外を当てる
 - 決定的なレポートと終了コードを出す
 - 全ルールの自己テストの事例を走らせる
+- 既存のルール違反の中身を出す（`hadome check --existing`）と、1つのバージョンにあるルール違反を判定せずに並べる（`hadome inspect`）
 
 **しないこと**
 
@@ -207,7 +208,7 @@ classDiagram
 | 形式 | 誰のため | 中身 |
 |---|---|---|
 | `text` | 人 | ルール順に並べた悪化、次に人の確認と新しい例外、不変条件の候補、型の分からない値の呼び出しが増えたユニット、hadome を入れる変更なら既定から変えた設定、最後に1行の要約（手を付けずに残した既存のルール違反があれば、その数を含む） |
-| `json` | エージェントと CI | バージョン付きのスキーマ。悪化と人の確認（ルール、ファイル、行、メッセージ、なぜ問題か、直し方、値）、理由付きの新しい例外、不変条件の候補、型の分からない値の呼び出しが増えたユニット（`unfollowed`。[rules-deps.ja.md](rules-deps.ja.md) の「知らせ方」）、hadome を入れる変更なら既定から変えた設定（`introduced`。キー、ファイル、行、既定の値、設定した値、緩める向きか）、既存の違反の数、終了コード |
+| `json` | エージェントと CI | バージョン付きのスキーマ。悪化と人の確認（ルール、ファイル、行、メッセージ、なぜ問題か、直し方、値）、理由付きの新しい例外、不変条件の候補、型の分からない値の呼び出しが増えたユニット（`unfollowed`。[rules-deps.ja.md](rules-deps.ja.md) の「知らせ方」）、hadome を入れる変更なら既定から変えた設定（`introduced`。キー、ファイル、行、既定の値、設定した値、緩める向きか）、既存の違反の数、`--existing` を付けたときは既存の違反（`existing`。「[既存のルール違反を見る](#既存のルール違反を見る)」）、終了コード |
 
 JSON のスキーマは独自のバージョン番号を持ち、フィールドを足す形でしか変わりません。
 
@@ -258,6 +259,99 @@ JSON のスキーマは独自のバージョン番号を持ち、フィールド
 - 組み込みのルールはどれも `Describer` を実装し、`About` で次のものを返します。何を見つけるか、なぜ困るか、直し方、調整する設定のキーです。`hadome explain <ルールの ID>` は、`About` の内容と自己テストの事例の名前を出します。
 - 違反の `why` と `fix` は、見つけた中身によらない部分では `About` と同じ文を使います。そのため、説明と出力が食い違いません。
 
+## 既存のルール違反を見る
+
+`check` は「悪くなったか」を判定するので、既存のルール違反は数（`untouched`）しか出しません。既存のルール違反の中身を見る口は2つあります。何と比べた違反かが違うので、分けます。
+
+| 口 | 出るもの | 例 |
+|---|---|---|
+| `hadome check --existing` | base にも head にもある違反。この変更で直した違反と、足した違反は入らない | 変更のレビューで、触ったファイルに前からある違反を見るとき |
+| `hadome inspect` | 1つのバージョンにある違反のすべて | hadome を入れたリポジトリで、どこから直すかを決めるとき |
+
+### `check --existing`
+
+- 突き合わせで base と対応した head の違反を、レポートの `Existing` に入れます。今は数だけを `Untouched` に入れています
+- 場所は head のファイルと行です。base から動いた違反も、今の位置を指します
+- 終了コードは変わりません。既存の違反は今までどおり悪化にも確認にもなりません
+- `json` にはフラグを付けたときだけ `existing` を足します。付けないときの出力は今と同じです
+- `text` には要約の前に既存のルール違反の節を足します
+
+### `inspect`
+
+`hadome inspect` は、1つのバージョンにルールを当て、違反を判定せずに並べます。base と比べないので、`check` とは別のコマンドにします。
+
+**並べるバージョン**
+
+| 指定 | 並べるもの | 例 |
+|---|---|---|
+| 無し（既定） | 作業ツリー | `hadome inspect` |
+| `--rev REV` | git のリビジョン | `hadome inspect --rev origin/main` |
+| `--dir DIR` | ディレクトリ | `hadome inspect --dir ../product-a` |
+
+- `--rev` と `--dir` を両方渡すと、どちらを並べるか決まらないので、終了コード `2` で止まります（`check` の「ソース」と同じ）
+- 設定は並べるバージョン自身の `.hadome.yml` を使います。base が無いので、`config.ForBase` も `extends` の制限も当てません
+
+**並べるルール**
+
+並べるかどうかは、ルールが何を見つけるかで決まります。今あるものを見つけるルールは並べ、変わったことを見つけるルールは並べません。変わったことは、1つのバージョンには無いからです。
+
+| 見つけるもの | ルール | 並べるか |
+|---|---|---|
+| 今あるもの | `tests/*`（下の2つを除く）・`size/*`・`comments/*`・`deps/not-in-diagram`・`deps/diagram-stale`・`deps/layer`・`deps/call-not-in-diagram`・`code/config-literal`・`code/swallowed-error`・`unknown/*`・`engine/marker-*` | 並べる |
+| 今ある循環と重複の組 | `deps/cycle`・`code/duplicate` | 並べる。空のバージョンを base にして当てる |
+| 写しの片方だけを変えたこと | `code/diverged-copy` | 並べない |
+| テストが呼ばなくなったこと | `tests/scope-shrunk` | 並べない |
+| ユニットが純粋でなくなったこと | `tests/purity-lost` | 並べない |
+| 設定を緩めたこと、ゲートを足した・変えたこと | `config/loosened`・`config/gate-not-run` | 並べない |
+
+- `code/config-literal` のように「base より増えたら悪化」のルールも、ルール自身は1つのバージョンの箇所を返します。増えたかを比べるのはエンジンなので、並べると今ある箇所がすべて出ます
+- `deps/cycle` と `code/duplicate` は、base を「前からある組を外す」ためだけに使います。空のバージョンを base にすると、外すものが無いので、今ある組がすべて出ます
+- 並べなかったルールは出力にその ID を挙げます。並べた一覧を、全ルールを当てた結果と取り違えないためです
+
+型で言うと、エンジンは `FindingRule` の `Find` を呼び、`BaseFindingRule` の `FindAgainst` を空の base と並べるバージョンで呼びます。`MeasureRule` は並べません。変わったことを見つける `BaseFindingRule`（`code/diverged-copy`）は、`ChangeOnly` を実装してそのことをエンジンに伝え、エンジンはそれを並べません。ルールの名前の表をエンジンに持たないためです。
+
+**例外**
+
+- 例外コメントは `check` と同じく当てます。抑えた違反は違反の一覧に入れません
+- 抑えた違反の例外は理由と一緒に別の一覧に並べます。例外も棚卸しの対象だからです。例: 理由が古くなった例外を探すとき
+- 例外はファイルと行の順に並びます。アダプタがコメントをパスの順に並べるので、エンジンは並べ直しません
+
+**ゲート**
+
+`inspect` は、作業ツリーの `.hadome.yml` にあるゲートを走らせます。`hadome self-test` と同じく、手元にチェックアウトしている設定は、hadome を実行する人が信頼しているものとして扱います。
+
+`cmd/hadome` が作業ツリーの設定を読み、`Inspect` の `trusted` に渡します。エンジンは `check` と同じ `splitGates` で、`trusted` を base の設定の代わりにしてゲートを分けます。並べなかったルールと走らせなかったゲートを名指しした例外コメントは、`check` の `config/gate-not-run` のときと同じく扱いません。何も抑えないので、`engine/marker-unused` として出すと誤りになるからです。
+
+| 並べるバージョン | 走らせるゲート |
+|---|---|
+| 作業ツリー（既定） | 設定にあるゲートすべて |
+| `--rev`・`--dir` | そのバージョンのゲートのうち、作業ツリーの設定に同じ `id` と同じ `run` であるものだけ |
+
+- 走らせる前に、`check` と同じくゲートの自己テストを1回走らせます。落ちたら、ゲートの結果は使わずに終了コード `2` で止まります
+- 違反を返すゲートの結果だけを並べます。項目を返すゲートは測るルールと同じく並べません
+- 走らせなかったゲートは `id` を出力に挙げます
+- `--rev` で、誰が出したか分からないブランチを並べても、そのブランチが足したゲートや `run` を変えたゲートは走りません
+
+**終了コード**
+
+| 終了コード | 意味 |
+|---|---|
+| `0` | 並べ終えた。違反があっても `0` |
+| `2` | 設定エラー、または走らなかったルールがある |
+
+- 違反の有無で `1` にしません。判定をしないコマンドなので、CI に入れて落とす使い方を想定しないからです。落とすのは `check` の役目です
+- `Review` の付いた違反もほかの違反と同じく並べ、`review` の印を付けます。`3` にはしません
+
+**出力**
+
+| 形式 | 中身 |
+|---|---|
+| `text` | ルール順、その中でファイルと行の順に並べた違反。次に例外、並べなかったルールとゲート、最後にルールごとの件数の要約 |
+| `json` | `check` と別のスキーマ（`inspect` の `schema`）。違反（ルール、ファイル、行、メッセージ、なぜ問題か、直し方、値、`review`）、例外（ルール、ファイル、行、理由）、並べなかったルールとゲート、ルールごとの件数 |
+
+- 違反の文言・`why`・`fix` は `check` と同じものを使います。同じ違反がコマンドによって違う言葉で出ないためです
+- `text` の表示できない文字のエスケープ、`--lang`、並べ方の決定性は `check` と同じです
+
 ## 型とインターフェース
 
 ```mermaid
@@ -269,7 +363,14 @@ classDiagram
     +Candidates func(Input) []Candidate
     +ConfigRules func(c config.Config) ([]Rule, error)
     +Check(src Source) (Report, error)
+    +Inspect(v Version, trusted config.Config) (Listing, error)
     +SelfTest() []CaseResult
+  }
+  class Listing {
+    +Findings []Finding
+    +Exceptions []Marker
+    +SkippedRules []string
+    +SkippedGates []string
   }
   class Source {
     <<interface>>
@@ -327,6 +428,10 @@ classDiagram
     <<interface>>
     +FindAgainst(base Input, head Input) ([]Finding, error)
   }
+  class ChangeOnly {
+    <<interface>>
+    +ChangeOnly()
+  }
   class MeasureRule {
     <<interface>>
     +Measure(in Input) ([]Item, error)
@@ -369,6 +474,7 @@ classDiagram
     +NewExceptions []Marker
     +Candidates []Candidate
     +Untouched int
+    +Existing []Finding
     +ExitCode() int
   }
   class Case {
@@ -386,6 +492,7 @@ classDiagram
   Rule <|-- FindingRule
   Rule <|-- BaseFindingRule
   Rule <|-- MeasureRule
+  BaseFindingRule <|-- ChangeOnly
   MeasureRule <|-- LossExplainer
   FindingRule ..> Input
   BaseFindingRule ..> Input
@@ -394,6 +501,9 @@ classDiagram
   BaseFindingRule --> Finding
   MeasureRule --> Item
   Engine --> Report
+  Engine --> Listing
+  Listing --> Finding
+  Listing --> Marker
   Report --> Finding
   Report --> Marker
   Rule --> Case
@@ -420,6 +530,8 @@ classDiagram
 6. 組み込みのルールはどれも、自己テストの事例を1つ以上持ちます。リリースでは全事例が通ります。ゲートは、自己テストが通ったときだけ `check` に使われます。
 7. `text` の出力では、リポジトリから来た値が新しい行を始めることも、制御文字を書くこともありません。
 8. `check` が実行するゲートは base の設定に同じ `id` と同じ `run` で宣言されたものだけです。
+9. `inspect` が実行するゲートは、作業ツリーの設定に同じ `id` と同じ `run` で宣言されたものだけです。並べなかったルールとゲートは、出力に必ず挙げます。
+10. `inspect` の終了コードと、`check --existing` の終了コードは、既存の違反の有無で変わりません。
 
 ## 意図して入れなかったもの
 
@@ -428,3 +540,5 @@ classDiagram
 - ミューテーションに基づく守る範囲。エンジンの外にあります。
 - 実行をまたぐキャッシュと、並列実行
 - 違反の自動修正
+- `inspect` で、変わったことを見つけるルールを並べること。どれも変更を見るルールで、1つのバージョンの中で推すと、変わっていないものを変わったと言うことになるからです
+- `inspect` の絞り込み（ルールやパスで選ぶフラグ）。`json` を `jq` で絞れば足ります
