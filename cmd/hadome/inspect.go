@@ -29,6 +29,9 @@ func inspect(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "hadome: list either a revision (--rev) or a directory (--dir), not both")
 		return engine.ExitConfig
 	}
+	if *dir == "" && !atRoot(stderr) {
+		return engine.ExitConfig
+	}
 	v, err := inspected(*rev, *dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "hadome: could not read the version to list:", err)

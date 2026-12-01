@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -242,5 +243,98 @@ func TestInspectNeedsAWorkingTreeConfigurationItCanLoad(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "configuration of the working tree") {
 		t.Errorf("want the reason on standard error, got %q", errOut.String())
+	}
+}
+
+// gitRepo commits files into a new repository on branch and returns its directory.
+func gitRepo(t *testing.T, branch string, files map[string]string) string {
+	t.Helper()
+	dir := writeTree(t, files)
+	for _, args := range [][]string{{"init", "-q", "-b", branch}, {"add", "-A"}, {"commit", "-q", "-m", "first"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return dir
+}
+
+// viewpoint: boundaries and errors
+// target: hadome check, mutate, inspect, self-test, config check, suggest, init (command line)
+// Engine invariant 11: below the root of a git repository, every command that reads the working
+// tree stops with 2 and names the root, instead of checking that folder alone without the root's
+// .hadome.yml. Given directories, inspect still lists them.
+func TestCommandsBelowTheRootStop(t *testing.T) {
+	files := project("")
+	files["store/sub/keep.txt"] = "x\n"
+	repo := gitRepo(t, "main", files)
+	t.Chdir(filepath.Join(repo, "store", "sub"))
+	for _, args := range [][]string{{"check"}, {"mutate"}, {"inspect"}, {"self-test"}, {"config", "check"}, {"suggest"}, {"init"}} {
+		var out, errOut bytes.Buffer
+		if code := run(args, &out, &errOut); code != 2 {
+			t.Errorf("%v: want exit 2, got %d\n%s", args, code, out.String())
+		}
+		if !strings.Contains(errOut.String(), "run hadome from the repository root") || !strings.Contains(errOut.String(), "store/sub") {
+			t.Errorf("%v: want the root and the folder on standard error, got %q", args, errOut.String())
+		}
+	}
+	if _, err := os.Stat(".hadome.yml"); err == nil {
+		t.Errorf("init below the root must not write a configuration")
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"inspect", "--dir", repo}, &out, &errOut); code != 0 {
+		t.Errorf("inspect --dir does not depend on where it runs; got %d %q", code, errOut.String())
+	}
+}
+
+// viewpoint: boundaries and errors
+// target: hadome check (command line)
+// Without a default branch, check compares with HEAD and says so on standard error: only what is
+// not committed yet is compared.
+func TestCheckWithoutADefaultBranchSaysSo(t *testing.T) {
+	t.Chdir(gitRepo(t, "trunk", project("")))
+	var out, errOut bytes.Buffer
+	if code := run([]string{"check"}, &out, &errOut); code != 0 {
+		t.Fatalf("want exit 0, got %d\n%s%s", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "no default branch") || !strings.Contains(errOut.String(), "compared with HEAD") {
+		t.Errorf("want the fallback to HEAD on standard error, got %q", errOut.String())
+	}
+}
+
+// viewpoint: boundaries and errors
+// target: hadome check, self-test, suggest (command line)
+// Each stops with 2 and says why when it cannot start: check when it cannot find where head
+// branched off, self-test when a gate's timeout passes the configuration's pattern but overflows,
+// suggest when the configuration does not load.
+func TestCommandsThatCannotStartSayWhy(t *testing.T) {
+	cases := []struct {
+		name string
+		dir  func(t *testing.T) string
+		args []string
+		say  string
+	}{
+		{"check with a head that does not exist", func(t *testing.T) string { return gitRepo(t, "main", project("")) },
+			[]string{"check", "--head", "no-such-revision"}, "could not find the default base"},
+		{"self-test with a timeout too long", func(t *testing.T) string {
+			return writeTree(t, map[string]string{".hadome.yml": "schema: 1\ngates:\n  - id: acme/x\n    kind: finding\n    run: [gates/x]\n    timeout: 99999999999999999999s\n"})
+		}, []string{"self-test"}, "acme/x"},
+		{"suggest with a broken configuration", func(t *testing.T) string {
+			return writeTree(t, map[string]string{".hadome.yml": "schema: 1\nrules: [\n"})
+		}, []string{"suggest"}, ".hadome.yml"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Chdir(c.dir(t))
+			var out, errOut bytes.Buffer
+			if code := run(c.args, &out, &errOut); code != 2 {
+				t.Fatalf("want exit 2, got %d\n%s%s", code, out.String(), errOut.String())
+			}
+			if !strings.Contains(errOut.String(), c.say) {
+				t.Errorf("want %q on standard error, got %q", c.say, errOut.String())
+			}
+		})
 	}
 }

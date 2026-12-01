@@ -50,6 +50,9 @@ func configCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return engine.ExitConfig
 	}
+	if !atRoot(stderr) {
+		return engine.ExitConfig
+	}
 	c, err := config.Load(source.Tree("."), ".")
 	if err != nil {
 		fmt.Fprintln(stderr, err)

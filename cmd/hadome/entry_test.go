@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -318,5 +319,55 @@ func TestSuggestPrintsConfigurationToPaste(t *testing.T) {
 	}
 	if code, out := runIn(t, "suggest"); code != 0 || !strings.Contains(out, "No invariant candidates") {
 		t.Fatalf("once pasted, nothing is left to suggest: %s", out)
+	}
+}
+
+// viewpoint: boundaries and errors
+// target: hadome init, hadome suggest
+// init and suggest stop with 2 and say why: arguments they do not take, a configuration init would
+// overwrite, a folder it cannot read, a folder it cannot write in.
+func TestInitAndSuggestSayWhyTheyStop(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("folder permissions do not stop this user here")
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		args  []string
+		say   string
+	}{
+		{"suggest with an argument", nil, []string{"suggest", "extra"}, "usage:"},
+		{"init with an argument", nil, []string{"init", "extra"}, "usage:"},
+		{"init over a configuration", func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte("schema: 1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"init"}, "already exists"},
+		{"init in a folder it cannot read", func(t *testing.T, dir string) {
+			p := filepath.Join(dir, "secret")
+			if err := os.Mkdir(p, 0o000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(p, 0o755) })
+		}, []string{"init"}, "secret"},
+		{"init in a folder it cannot write in", func(t *testing.T, dir string) {
+			if err := os.Chmod(dir, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+		}, []string{"init"}, config.FileName},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if c.setup != nil {
+				c.setup(t, dir)
+			}
+			t.Chdir(dir)
+			code, out := runIn(t, c.args...)
+			if code != 2 || !strings.Contains(out, c.say) {
+				t.Errorf("want exit 2 saying %q, got %d %q", c.say, code, out)
+			}
+		})
 	}
 }
