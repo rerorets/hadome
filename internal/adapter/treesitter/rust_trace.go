@@ -68,7 +68,7 @@ func (r *rust) path(tr *tracing, fn tfunc, n *node, got *reached) bool {
 	segs := strings.Split(strings.ReplaceAll(f.text(n), " ", ""), "::") // a scoped identifier has two or more
 	last := segs[len(segs)-1]
 	if segs[0] == "Self" && fn.class != "" {
-		if tr.funcs[fn.class+"."+last] {
+		if tr.callable(fn.class, fn.class+"."+last) {
 			got.call(fn.class + "." + last)
 		}
 		return true
@@ -118,9 +118,9 @@ func (r *rust) bound(b tbind, segs []string) string {
 // ioPath reports whether a path names something of a crate that does input or output.
 func (tr *tracing) ioPath(p string) bool { return tr.io != nil && tr.io(p) }
 
-func (r *rust) trace(files []*file, t *tables, a *facts.Analysis) {
+func (r *rust) trace(files []*file, t *tables, a *facts.Analysis) lineage {
 	syn := r.traceSyntax()
-	repo, sup, through := rustRepoTypes(a), supers{}, map[string]callLines{}
+	repo, sup, through, derefs := rustRepoTypes(a), supers{}, map[string]callLines{}, map[string]string{}
 	defer func() {
 		sup.fill(a)
 		setThrough(a, through)
@@ -146,7 +146,7 @@ func (r *rust) trace(files []*file, t *tables, a *facts.Analysis) {
 				case rustTypes[c.Kind()]:
 					structs[prefix+"."+f.field(c, "name")] = c
 				case c.Kind() == "impl_item" || c.Kind() == "trait_item":
-					rustSupertypes(f, c, sup, tr.types)
+					rustSupertypes(f, c, sup, derefs, tr.types)
 					self := f.field(c, "name")
 					if c.Kind() == "impl_item" {
 						self = strings.SplitN(f.field(c, "type"), "<", 2)[0]
@@ -176,6 +176,7 @@ func (r *rust) trace(files []*file, t *tables, a *facts.Analysis) {
 		}
 		return fns, tr, func() []facts.Entry { return r.entries(tr, fns) }
 	})
+	return rustLineage(sup, derefs)
 }
 
 // traceBinds binds the names the file's use declarations bring in: a module or item of the

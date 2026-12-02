@@ -21,9 +21,9 @@ type supers map[string][]string
 // the written type stands for in its file.
 func (s supers) add(id string, written []string, resolve func(written string) tbind) {
 	for _, w := range written {
-		if b := resolve(w); b.id != "" {
-			s[id] = append(s[id], b.id)
-		}
+		// A type hadome cannot read is kept as "": what a type inherits methods from (lineage) stops
+		// there. fill leaves it out.
+		s[id] = append(s[id], resolve(w).id)
 	}
 }
 

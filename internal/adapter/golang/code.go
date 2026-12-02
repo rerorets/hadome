@@ -337,7 +337,8 @@ func (w *walker) returnsError(c *ast.CallExpr) bool {
 	case t == nil:
 		return false
 	case t.id != "":
-		return w.lastIsError(t.id + "." + sel.Sel.Name)
+		id, _ := w.dispatch(t, sel.Sel.Name)
+		return w.lastIsError(id)
 	case t.ext != "":
 		return errorFuncs[unversioned(t.ext)+"."+sel.Sel.Name]
 	}

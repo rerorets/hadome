@@ -15,9 +15,11 @@ import (
 // (docs/design/suggest.md, "Conditions of idempotent"). TypeScript has its own reading
 // (typescript_trace.go); Python, Java, Kotlin and Rust share this one.
 
-// tracer is a reader that also fills in Symbol.Calls, Units and IO and lists Analysis.Entries.
+// tracer is a reader that also fills in Symbol.Calls, Units and IO and lists Analysis.Entries. It
+// returns what each type inherits methods from, which settles the calls of inherited methods once
+// the tests are read too.
 type tracer interface {
-	trace(files []*file, t *tables, a *facts.Analysis)
+	trace(files []*file, t *tables, a *facts.Analysis) lineage
 }
 
 // tbind is what a name stands for in a file of product code.
@@ -53,6 +55,10 @@ type tsyntax struct {
 	built func(f *file, n *node) string
 	// vars returns the variables a declaration types, by name: a parameter, a field, a local.
 	vars func(f *file, n *node) map[string]string
+	// bareCall reports whether an identifier is the method a call names without an object
+	// (append() inside a class, which calls this.append()); nil where a bare name
+	// never calls a method.
+	bareCall func(n *node) bool
 	// special reads a node the generic reading does not, such as Rust's a::b::f; it reports whether
 	// it did.
 	special func(tr *tracing, fn tfunc, n *node, got *reached) bool
@@ -62,10 +68,13 @@ type tsyntax struct {
 type tracing struct {
 	f      *file
 	syn    tsyntax
-	binds  map[string]tbind        // names the file binds: imports, and its package's classes
-	values map[string]*node        // values declared at the top of the file, by name: their initial values
-	funcs  map[string]bool         // the IDs of the version's functions and methods
-	types  func(name string) tbind // what a type name stands for in the file
+	binds  map[string]tbind // names the file binds: imports, and its package's classes
+	values map[string]*node // values declared at the top of the file, by name: their initial values
+	funcs  map[string]bool  // the IDs of the version's functions and methods
+	// classes are the IDs of the version's types. A call of a member of one that is none of funcs
+	// may be of a method it inherits, which is settled when every file is read (lineage).
+	classes map[string]bool
+	types   func(name string) tbind // what a type name stands for in the file
 	// member returns the ID a member of the repository's module stands for, when it is not
 	// <module>.<name> (a name a Python package imports); nil when it always is.
 	member func(mod, name string) string
@@ -91,15 +100,18 @@ type tracing struct {
 // traceFiles fills in the facts of the functions each file lists, and appends the entry points
 // each file declares or registers.
 func traceFiles(files []*file, a *facts.Analysis, read func(f *file, funcs map[string]bool) ([]tfunc, *tracing, func() []facts.Entry)) {
-	funcs, fileAt := map[string]bool{}, map[string]int{}
+	funcs, classes, fileAt := map[string]bool{}, map[string]bool{}, map[string]int{}
 	for i, file := range a.Files {
 		fileAt[file.Path] = i
 	}
 	at := map[string]int{}
 	for i, s := range a.Symbols {
-		if s.Kind == facts.SymbolFunction || s.Kind == facts.SymbolMethod {
+		switch s.Kind {
+		case facts.SymbolFunction, facts.SymbolMethod:
 			funcs[s.ID] = true
 			at[s.ID] = i
+		case facts.SymbolType, facts.SymbolInterface:
+			classes[s.ID] = true
 		}
 	}
 	for _, f := range files {
@@ -107,6 +119,7 @@ func traceFiles(files []*file, a *facts.Analysis, read func(f *file, funcs map[s
 			continue
 		}
 		fns, tr, entries := read(f, funcs)
+		tr.classes = classes
 		for _, fn := range fns {
 			i, ok := at[fn.id]
 			if !ok || fn.body == nil {
@@ -200,88 +213,9 @@ func (tr *tracing) reachInto(fn tfunc, code *node, got *reached) {
 		if !tr.syn.idents[n.Kind()] || tr.memberName(n) {
 			return true
 		}
-		tr.name(fn, f.text(n), got)
+		tr.name(fn, n, got)
 		return true
 	})
-}
-
-// memberName reports whether an identifier is the member side of a member access.
-func (tr *tracing) memberName(n *node) bool {
-	p := n.Parent()
-	if p == nil {
-		return false
-	}
-	_, name := tr.syn.member(tr.f, p)
-	return name != nil && name.Id() == n.Id()
-}
-
-// name records the use of a bare name.
-func (tr *tracing) name(fn tfunc, x string, got *reached) {
-	if _, local := tr.locals[x]; local {
-		return
-	}
-	if b, ok := tr.binds[x]; ok {
-		tr.use(b, got)
-		return
-	}
-	switch {
-	case fn.class != "" && tr.funcs[fn.class+"."+x]:
-		got.call(fn.class + "." + x)
-	case tr.funcs[fn.own+"."+x]:
-		got.call(fn.own + "." + x)
-	default:
-		if v, ok := tr.values[x]; ok && !tr.seen[x] { // a value made from another reaches what that one does
-			tr.seen[x] = true
-			held := got.held
-			got.held = true
-			tr.reachInto(fn, v, got)
-			got.held = held
-		}
-	}
-}
-
-// use records the use of what a name binds.
-func (tr *tracing) use(b tbind, got *reached) {
-	switch {
-	case b.io:
-		got.io = true
-	case tr.funcs[b.id]:
-		got.call(b.id)
-	case b.unit != "":
-		got.units[b.unit] = true
-	}
-}
-
-// memberOf records a.b where a is the object itself, a variable or field of a known type, a name
-// the file binds, a field of the object itself or a new object of a known class. It reports
-// whether a is the object itself or a name it knew, which then needs no reading of its own.
-func (tr *tracing) memberOf(fn tfunc, obj *node, name string, got *reached) bool {
-	if tr.self(obj) {
-		if fn.class != "" && tr.funcs[fn.class+"."+name] {
-			got.call(fn.class + "." + name)
-		}
-		return true
-	}
-	var b tbind
-	known := tr.syn.idents[obj.Kind()]
-	if known {
-		if b, known = tr.named(tr.f.text(obj)); !known {
-			return false
-		}
-	} else {
-		b = tr.object(fn, obj)
-	}
-	switch {
-	case b.io:
-		got.io = true
-	case b.id != "" && tr.funcs[tr.memberID(b.id, name)] && known && tr.asked[tr.f.text(obj)]:
-		got.ask(tr.memberID(b.id, name))
-	case b.id != "" && tr.funcs[tr.memberID(b.id, name)]:
-		got.call(tr.memberID(b.id, name))
-	case b.unit != "":
-		got.units[b.unit] = true
-	}
-	return known
 }
 
 // memberID returns the ID of member name of the repository's function, class or module id.

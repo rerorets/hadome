@@ -334,6 +334,27 @@ Python test classes are recognised as follows.
 
 Calls from tests are resolved to targets through the names each file imports from the repository, and through variables built by constructors of imported classes, like the Go adapter does. A call that cannot be resolved counts as unresolved.
 
+### Inherited methods
+
+A call of an inherited method counts as a call of the method of the class that declares it. Example: `append()` on a value of `TestStore`, which extends `Store`, is a call of `Store.append`. Go's embedding is in [adapters.md](adapters.md).
+
+| Language | What it reads as inherited from | Lookup order |
+|---|---|---|
+| TypeScript | The types after `extends` and `implements` | Depth first, in written order |
+| Java | The types after `extends` and `implements` (an interface's `default` methods too) | Depth first, in written order |
+| Kotlin | The types after `:` | Depth first, in written order |
+| Python | The base classes | Python's order (C3) |
+| Rust | The traits implemented for the type (their default methods), and `Deref`'s `Target` | The traits, then what it dereferences to |
+
+- **The class's own method first**: when the class declares a method of the name, it is that one
+- **Stops at a base it cannot read**: when the lookup reaches a base hadome cannot read first, such as a class outside the repository, it looks no further. That base may have a method of the name too. The call is then treated as under "When none is found" below
+  - Python's `object`, `ABC` and `Generic[T]` hold no methods of the class, so the lookup goes past them
+  - Rust's traits of other crates are passed too. When one has a method of the same name as a trait of the repository, the call is ambiguous and does not compile
+- **A Python class with no order**: a class whose bases admit no C3 order cannot be made by Python, so nothing is looked up
+- **Tests and product code**: the calls of tests (`Test.Calls`) and of functions (`Symbol.Calls`) are both read this way. In product code, `self.append()`, `this.append()` and, in Java and Kotlin, a bare `append()` inside a class look up inherited methods too
+- **When none is found**: a test keeps the call under the class's name. Product code does not count it as a call
+- **Decided once every file is read**: what a class inherits from is often in another file, so each file's calls are gathered under the class's name, and moved once every file and test of the language is read
+
 ### Values at the top of the file
 
 The rules of "What a test takes from outside its body" in [adapters.md](adapters.md) apply to these variables in each language. Calling a value that names a function of the product (an alias) counts as a call of that function. Calling what is taken out of a list of functions counts as a call of every function in the list.

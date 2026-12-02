@@ -31,7 +31,7 @@ var pySyntax = tsyntax{
 	},
 }
 
-func (r *python) trace(files []*file, t *tables, a *facts.Analysis) {
+func (r *python) trace(files []*file, t *tables, a *facts.Analysis) lineage {
 	repo, classes, through, unfollowed := pyRepoTypes(a), pyClasses{}, map[string]callLines{}, map[string]int{}
 	defer func() {
 		classes.supertypes().fill(a)
@@ -77,6 +77,7 @@ func (r *python) trace(files []*file, t *tables, a *facts.Analysis) {
 		}
 		return fns, tr, func() []facts.Entry { return r.entries(tr, fns, mod) }
 	})
+	return classes.lineage()
 }
 
 // traceBinds binds what the file imports: a package that does input or output, or a function,

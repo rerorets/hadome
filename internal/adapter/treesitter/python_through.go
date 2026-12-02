@@ -18,8 +18,12 @@ import (
 // pyClass is what matching Protocols needs of one class.
 type pyClass struct {
 	protocol bool
-	bases    []string       // the repository's classes it names as bases
-	methods  map[string]int // name -> parameters, self and cls aside
+	bases    []string // the repository's classes it names as bases
+	// lineage is every base it names, in order, for its inherited methods (lineage): a base hadome
+	// cannot read is kept as written, which is no type's ID, and the bases that hold no method a
+	// class calls on itself (object, ABC, Generic[T]) are left out.
+	lineage []string
+	methods map[string]int // name -> parameters, self and cls aside
 }
 
 // pyClasses collects the classes of the version's files.
@@ -71,10 +75,8 @@ func (cs pyClasses) read(tr *tracing, mod string, def *node, repo map[string]boo
 	if list := def.ChildByFieldName("superclasses"); list != nil {
 		for _, b := range named(list) {
 			name := f.text(b)
-			if name == "Protocol" || strings.HasSuffix(name, ".Protocol") || strings.HasPrefix(name, "Protocol[") {
-				c.protocol = true
-			} else if id := resolveClass(tr, mod, pyTypeName(name), repo); id != "" {
-				c.bases = append(c.bases, id)
+			if b.Kind() != "keyword_argument" { // metaclass=ABCMeta names no base
+				c.base(name, resolveClass(tr, mod, pyTypeName(name), repo))
 			}
 		}
 	}
@@ -90,6 +92,32 @@ func (cs pyClasses) read(tr *tracing, mod string, def *node, repo map[string]boo
 		}
 	}
 	cs[mod+"."+f.field(def, "name")] = c
+}
+
+// base records a base a class names as written, and the repository's class it is, or "".
+func (c *pyClass) base(written, id string) {
+	switch {
+	case written == "Protocol" || strings.HasSuffix(written, ".Protocol") || strings.HasPrefix(written, "Protocol["):
+		c.protocol = true
+	case id != "":
+		c.bases = append(c.bases, id)
+		c.lineage = append(c.lineage, id)
+	case !pyPlainBases[pyTypeName(written)]:
+		c.lineage = append(c.lineage, written)
+	}
+}
+
+// pyPlainBases are the bases of the standard library a class names that hold no method of the
+// class's own: what a class inherits from them is not what the repository's code calls.
+var pyPlainBases = set("object", "ABC", "abc.ABC", "Generic", "typing.Generic")
+
+// lineage returns what each class inherits methods from, in Python's order (C3).
+func (cs pyClasses) lineage() lineage {
+	out := lineage{c3: true}
+	for id, c := range cs {
+		out.add(id, c.lineage...)
+	}
+	return out
 }
 
 // supertypes returns, by class, its bases and the Protocols it matches by method names and numbers

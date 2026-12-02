@@ -20,8 +20,9 @@ import (
 var rustPointers = set("Box", "Arc", "Rc")
 
 // rustSupertypes records the trait an impl implements for its type, and the traits a trait
-// requires (trait Store: Finder + Saver).
-func rustSupertypes(f *file, c *node, sup supers, resolve func(string) tbind) {
+// requires (trait Store: Finder + Saver); and, into derefs, the type an impl of Deref names.
+func rustSupertypes(f *file, c *node, sup supers, derefs map[string]string, resolve func(string) tbind) {
+	rustDeref(f, c, derefs, resolve)
 	switch c.Kind() {
 	case "impl_item":
 		if trait := f.field(c, "trait"); trait != "" {
@@ -38,6 +39,35 @@ func rustSupertypes(f *file, c *node, sup supers, resolve func(string) tbind) {
 			sup.add(resolve(f.field(c, "name")).id, written, resolve)
 		}
 	}
+}
+
+// rustDeref records the type an impl of Deref says its type dereferences to (type Target = Store),
+// whose methods a call on a value of the type reaches when the type has none of the name.
+func rustDeref(f *file, c *node, derefs map[string]string, resolve func(string) tbind) {
+	trait := f.field(c, "trait")
+	if c.Kind() != "impl_item" || trait != "Deref" && !strings.HasSuffix(trait, "::Deref") {
+		return
+	}
+	for _, m := range named(c.ChildByFieldName("body")) {
+		if m.Kind() == "type_item" && f.field(m, "name") == "Target" {
+			if t, target := resolve(f.field(c, "type")).id, resolve(rustUnwrap(f.field(m, "type"))).id; t != "" && target != "" {
+				derefs[t] = target
+			}
+		}
+	}
+}
+
+// rustLineage returns what each type inherits methods from: the traits it implements, then the type
+// it dereferences to, whose methods Rust looks up last.
+func rustLineage(sup supers, derefs map[string]string) lineage {
+	out := lineage{passUnread: true}
+	for id, traits := range sup {
+		out.add(id, traits...)
+	}
+	for id, target := range derefs {
+		out.add(id, target)
+	}
+	return out
 }
 
 // rustThrough returns the methods a function's body calls on values whose type, through &, dyn,
