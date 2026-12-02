@@ -15,6 +15,23 @@ Changes up to 0.4.0 are in the GitHub releases.
 
 https://github.com/rerorets/hadome/releases
 
+## 0.14.0 - 2026-12-02
+
+### Finds more
+
+- The calls of product code's functions (`Symbol.Calls`) include calls of inherited methods (see "Fewer false findings and misses" below). A call that the call diagram lacks may now be reported as `deps/call-not-in-diagram`.
+- In Go, a call of a method promoted from an embedded interface counts as a call whose target is unknown. Before, it counted as a call of a method of the outer type that does not exist. When such calls add up, the test goes to review (exit 3) as `tests/target-unknown`.
+
+### Fewer false findings and misses
+
+- A call of an inherited method counts as a call of the method of the type that declares it. Before, it counted as a call of a method of the called value's type that does not exist, so `tests/invariant-unguarded` was reported even when a test guarded that method.
+  - Go: methods promoted from an embedded type (`b.Append()` on a value of a type embedding `*store.Store` is `store.Store.Append`)
+  - TypeScript, Java and Kotlin: methods of a superclass, and Java interfaces' `default` methods
+  - Python: methods of a base class, looked up in Python's order (C3)
+  - Rust: traits' default methods, and the methods of `Deref`'s `Target`
+  - When a class outside the repository comes first among what a type inherits from, nothing changes: that class may have a method of the same name too
+- In Python, Java and Kotlin product code, an inherited method called as `self.x()`, `this.x()` or `x()` inside a class is among the calling function's calls (`Symbol.Calls`). Before, it was not.
+
 ## 0.13.2 - 2026-12-01
 
 ### Other
