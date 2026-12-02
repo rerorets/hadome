@@ -271,8 +271,8 @@ func (s scope) nameType(e ast.Expr, depth int) *vtype {
 	if f := x.field(sel.Sel.Name); f != nil {
 		return f
 	}
-	if x != nil && x.id != "" && s.idx.methods[x.id+"."+sel.Sel.Name] {
-		return &vtype{method: x.id + "." + sel.Sel.Name}
+	if id := s.knownMethod(x, sel.Sel.Name); id != "" {
+		return &vtype{method: id}
 	}
 	return nil
 }
@@ -323,7 +323,8 @@ func (s scope) resultType(c *ast.CallExpr, n, depth int) *vtype {
 		switch {
 		case t == nil:
 		case t.id != "":
-			return s.idx.result(t.id+"."+f.Sel.Name, n, s.build)
+			id, _ := s.dispatch(t, f.Sel.Name)
+			return s.idx.result(id, n, s.build)
 		case t.ext != "":
 			return s.first(n, externalResult(t.ext, f.Sel.Name, true))
 		}

@@ -139,12 +139,14 @@ func (l *lang) analyze(r *reuse.Run, c config.Analysis, paths []string, texts bo
 			a.Symbols = append(a.Symbols, rd.symbols(f)...)
 		}
 	}
+	var inherits lineage
 	if tr, ok := rd.(tracer); ok {
-		tr.trace(files, t, a)
+		inherits = tr.trace(files, t, a)
 	}
 	for _, f := range files {
 		a.Tests = append(a.Tests, rd.tests(f, t)...)
 	}
+	inherits.settle(a)
 	return a, nil
 }
 

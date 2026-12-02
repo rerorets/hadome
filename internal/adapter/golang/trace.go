@@ -131,8 +131,8 @@ func (w *walker) funcRef(e ast.Expr) string {
 		return id
 	}
 	if sel, ok := e.(*ast.SelectorExpr); ok && !w.isPackage(sel.X) {
-		if t := w.valueType(sel.X); t != nil && t.id != "" && w.idx.methods[t.id+"."+sel.Sel.Name] {
-			return t.id + "." + sel.Sel.Name
+		if id := w.knownMethod(w.valueType(sel.X), sel.Sel.Name); id != "" {
+			return id
 		}
 	}
 	return ""

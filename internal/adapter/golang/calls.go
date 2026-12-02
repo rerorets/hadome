@@ -186,9 +186,9 @@ func (w *walker) selectorCall(c *ast.CallExpr, sel *ast.SelectorExpr) {
 		w.callValue(f, c)
 		return
 	}
-	if t != nil && t.id != "" && (ast.IsExported(name) || w.ownType(t.id)) {
+	if id := w.methodCall(t, name); id != "" {
 		w.asking = t.asserted
-		w.record(t.id+"."+name, c)
+		w.record(id, c)
 		w.asking = false
 		return
 	}

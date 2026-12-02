@@ -516,3 +516,124 @@ func TestUnreadPackage(t *testing.T) {
 		t.Errorf("got:\n%s\n\nwant:\n%s", got, want)
 	}
 }
+
+// viewpoint: behaviour
+// target: golang.Adapter.Analyze
+// A method Go promotes from an embedded type is a call of the embedded type's method, at any depth,
+// also as a method value and through its result. A method the outer type declares hides it. An
+// embedded type of another module, or an interface embedding another, hides a deeper one it may
+// declare too, so that call is left under the outer type; an interface that does not list the method
+// hides nothing. One promoted from an embedded interface runs whatever value it holds, so it is
+// unresolved.
+func TestGoPromotedMethodsAreTheEmbeddedTypesMethods(t *testing.T) {
+	tree := fstest.MapFS{
+		"go.mod":         {Data: []byte("module example.com/app\n")},
+		"store/store.go": {Data: []byte(storeSource)},
+		"wrap/wrap.go": {Data: []byte(`package wrap
+
+import (
+	"sync"
+
+	"example.com/app/store"
+)
+
+type Box struct {
+	sync.Mutex
+	*store.Store
+	Owner string
+}
+
+type Nested struct{ Box }
+
+type Own struct{ *store.Store }
+
+func (o *Own) Append() int { return 0 }
+
+type Settings struct{ store.Config }
+
+type Deep struct {
+	sync.Mutex
+	Nested
+}
+
+type Appender interface{ Append() int }
+
+type Via struct{ Appender }
+
+type Closer interface{ Close() error }
+
+type Wide interface{ Closer }
+
+type Inner struct{ *store.Store }
+
+type PastPlain struct {
+	Closer
+	Inner
+}
+
+type PastWide struct {
+	Wide
+	Inner
+}
+`)},
+		"store/promoted_test.go": {Data: []byte(`package store_test
+
+import (
+	"testing"
+
+	"example.com/app/wrap"
+)
+
+func TestEmbedded(t *testing.T) {
+	h := &wrap.Box{}
+	_ = h.Append()
+}
+
+func TestNested(t *testing.T) {
+	var n wrap.Nested
+	_ = n.Append()
+}
+
+func TestOwnHides(t *testing.T) {
+	o := &wrap.Own{}
+	_ = o.Append()
+}
+
+func TestMethodValueAndResult(t *testing.T) {
+	f := (&wrap.Box{}).Append
+	_ = f()
+	s := wrap.Settings{}
+	_ = s.WithDefaults().Validate()
+}
+
+func TestUnreadableLevel(t *testing.T) {
+	var d wrap.Deep
+	_ = d.Append()
+}
+
+func TestInterface(t *testing.T) {
+	var v wrap.Via
+	_ = v.Append()
+}
+
+func TestPastInterfaces(t *testing.T) {
+	var p wrap.PastPlain
+	_ = p.Append()
+	var w wrap.PastWide
+	_ = w.Append()
+}
+`)},
+	}
+	want := strings.Join([]string{
+		"TestEmbedded calls=[example.com/app/store.Store.Append×1] unresolved=0",
+		"TestInterface calls=[] unresolved=1",
+		"TestMethodValueAndResult calls=[example.com/app/store.Config.Validate×1 example.com/app/store.Config.WithDefaults×1 example.com/app/store.Store.Append×1] unresolved=0",
+		"TestNested calls=[example.com/app/store.Store.Append×1] unresolved=0",
+		"TestOwnHides calls=[example.com/app/wrap.Own.Append×1] unresolved=0",
+		"TestPastInterfaces calls=[example.com/app/store.Store.Append×1 example.com/app/wrap.PastWide.Append×1] unresolved=0",
+		"TestUnreadableLevel calls=[example.com/app/wrap.Deep.Append×1] unresolved=0",
+	}, "\n")
+	if got := callsByTest(t, tree); got != want {
+		t.Errorf("got:\n%s\n\nwant:\n%s", got, want)
+	}
+}

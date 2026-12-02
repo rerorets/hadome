@@ -78,6 +78,11 @@ var javaSyntax = tsyntax{
 	idents: set("identifier"),
 	selves: set("this"),
 	funcs:  set("method_declaration", "constructor_declaration"),
+	bareCall: func(n *node) bool {
+		p := n.Parent()
+		return p != nil && p.Kind() == "method_invocation" && p.ChildByFieldName("object") == nil &&
+			p.ChildByFieldName("name") != nil && p.ChildByFieldName("name").Id() == n.Id()
+	},
 	member: func(f *file, n *node) (*node, *node) {
 		switch n.Kind() {
 		case "method_invocation":
@@ -112,7 +117,7 @@ var javaSyntax = tsyntax{
 	},
 }
 
-func (j *java) trace(files []*file, t *tables, a *facts.Analysis) {
+func (j *java) trace(files []*file, t *tables, a *facts.Analysis) lineage {
 	classes, sup, through := jvmClasses(a), supers{}, map[string]callLines{}
 	defer func() {
 		sup.fill(a)
@@ -160,6 +165,7 @@ func (j *java) trace(files []*file, t *tables, a *facts.Analysis) {
 			return out
 		}
 	})
+	return lineage{bases: sup}
 }
 
 // modified reports whether a declaration has a modifier: static, inner.
@@ -186,6 +192,10 @@ var kotlinSyntax = tsyntax{
 	idents: set("identifier"),
 	selves: set("this_expression", "this"),
 	funcs:  set("function_declaration"),
+	bareCall: func(n *node) bool {
+		p := n.Parent()
+		return p != nil && p.Kind() == "call_expression" && p.NamedChild(0) != nil && p.NamedChild(0).Id() == n.Id()
+	},
 	member: func(f *file, n *node) (*node, *node) {
 		if n.Kind() != "navigation_expression" || n.NamedChildCount() < 2 {
 			return nil, nil
@@ -237,7 +247,7 @@ var kotlinSyntax = tsyntax{
 // ktorRoutes are the calls of Ktor's routing that serve the lambda given to them.
 var ktorRoutes = set("get", "post", "put", "patch", "delete", "head", "options")
 
-func (k *kotlin) trace(files []*file, t *tables, a *facts.Analysis) {
+func (k *kotlin) trace(files []*file, t *tables, a *facts.Analysis) lineage {
 	classes, sup, through := jvmClasses(a), supers{}, map[string]callLines{}
 	defer func() {
 		sup.fill(a)
@@ -284,6 +294,7 @@ func (k *kotlin) trace(files []*file, t *tables, a *facts.Analysis) {
 		}
 		return fns, tr, func() []facts.Entry { return k.entries(tr, fns) }
 	})
+	return lineage{bases: sup}
 }
 
 // entries lists the functions an annotation serves or runs, and the lambdas Ktor's routing serves:

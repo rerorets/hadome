@@ -5,6 +5,7 @@ package golang
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -44,6 +45,7 @@ func TestGoRouteRegistrationsAndHandlers(t *testing.T) {
 		"web/web.go": {Data: []byte(`package web
 
 import (
+	"slices"
 	"net/http"
 
 	"example.com/app/orders"
@@ -115,4 +117,26 @@ func TestGoTracedCallsAndUnitsAreSorted(t *testing.T) {
 		return
 	}
 	t.Fatal("no symbol main.Run")
+}
+
+// viewpoint: behaviour
+// target: golang.Adapter.Analyze
+// A function of the code that calls a method promoted from an embedded type calls the embedded
+// type's method, as a test does, so that what reaches input or output through it is seen.
+func TestGoTracedPromotedMethodIsTheEmbeddedTypesMethod(t *testing.T) {
+	a := analyzeTree(t, fstest.MapFS{
+		"go.mod":     {Data: []byte("module example.com/app\n")},
+		"store/s.go": {Data: []byte("package store\n\ntype Store struct{}\n\nfunc (s *Store) Append() {}\n")},
+		"svc/svc.go": {Data: []byte("package svc\n\nimport \"example.com/app/store\"\n\ntype Service struct{ *store.Store }\n\n" +
+			"func (s *Service) Run() { s.Append() }\n")},
+	})
+	for _, s := range a.Symbols {
+		if s.ID == "example.com/app/svc.Service.Run" {
+			if want := []string{"example.com/app/store.Store.Append"}; !slices.Equal(s.Calls, want) {
+				t.Errorf("Calls = %v, want %v", s.Calls, want)
+			}
+			return
+		}
+	}
+	t.Fatal("no symbol svc.Service.Run")
 }

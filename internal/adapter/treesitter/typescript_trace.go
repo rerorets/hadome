@@ -35,7 +35,7 @@ type tsTrace struct {
 	skip     map[uintptr]bool // the nodes reading leaves out, as tracing.skip
 }
 
-func (r *typescript) trace(files []*file, t *tables, a *facts.Analysis) {
+func (r *typescript) trace(files []*file, t *tables, a *facts.Analysis) lineage {
 	repo, sup := tsRepoTypes(a), supers{}
 	defer sup.fill(a)
 	defer keepFileCalls(r.fileCalls, a)
@@ -87,6 +87,7 @@ func (r *typescript) trace(files []*file, t *tables, a *facts.Analysis) {
 		}
 		a.Entries = append(a.Entries, tr.entries()...)
 	}
+	return lineage{bases: sup}
 }
 
 // bind reads the imports and the top-level declarations of the file.

@@ -437,6 +437,13 @@ Files split by build conditions (the `//go:build` line, and file name suffixes s
 
 Calling a variable that holds a method value (`f := s.Append`) counts as a call of that method. So does a function value (`f := store.Append`).
 
+A method promoted from an embedded type counts as a call of the embedded type's method. Example: `b.Append()` on a `wrap.Box` that embeds `*store.Store` is a call of `store.Store.Append`. The `Calls` of functions outside tests are read the same way.
+
+- As Go does, the levels are searched from the shallowest, and the method is the one of the first level that has it. A method of the same name on the outer type wins
+- At a level that embeds a type the adapter cannot read (a type of another module, a type declared in a test file), that type may have the method too, so deeper levels are not searched. The call stays counted as the outer type's method
+- A method promoted from an embedded interface is `unknown`. An interface's method has no code of its own
+- A method of a value whose type is declared in a test file is `unknown`. Methods in test files are not read, so whether one hides the promoted method is not known
+
 Variables of the test package are read by the rules of "What a test takes from outside its body" above, too.
 
 - Calling a variable that holds a function or method value (`var build = store.Store{}.Build`) counts as calling that function. Calling what a range takes out of a list of them (`var fns = []func(int) int{store.Append, store.Remove}`) counts as calling all of them
